@@ -28,11 +28,11 @@ flowchart LR
 ### Core Components
 
 1. **Deterministic Bilingual Phraseology (`tsa/atc_text.py`, `tsa/fr_gen.py`)**
-   - Grounded in **38 real European & Francophone airports** (24 French-capable across France, Switzerland, Belgium, Luxembourg + 14 major UK/European hubs) with authentic runways, **400+ real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
-   - **74 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
+   - Grounded in **47 real European & Francophone airports** (27 French-capable across France, Switzerland, Belgium, Luxembourg + 20 European/UK hubs) with authentic runways, **513 unique real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
+   - **76 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
-   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 66 French pronunciation respellings (`TTS_RESPELL`).
-   - Automated domain audit (`scripts/audit_text_fr.py`) validating 10 invariants across 3,000 generated utterances.
+   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 73 French pronunciation respellings (`TTS_RESPELL`).
+   - Automated domain audits (`scripts/audit_text_fr.py`, `scripts/audit_text_en.py`) validating invariants across thousands of generated EN/FR utterances (`--strict` CI exit code).
 
 2. **Phonological Transfer & Multi-Accent Speech (`tsa/voices.py`, `tsa/gen4.py`)**
    - **21 English L2 accent profiles** (`fr`, `de`, `es`, `it`, `pt`, `nl`, `cs`, `sk`, `pl`, `ru`, `uk`, `ro`, `hu`, `tr`, `ar`, `sv`, `da`, `fi`, `el`, `vi`, `hi`), **4 French L2 profiles**, plus real **L2-ARCTIC** speakers.
@@ -305,7 +305,7 @@ All paths default relative to the repository root and can be overridden via `TSA
 - [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
 - [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 21-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits, resumable JSONL manifests, and Parquet export.
 - [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
-- [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 38 real airports (24 francophone + 14 European/UK hubs), 400+ real waypoints + procedural 5-letter fixes in both EN and FR, 74 airlines, multi-shard `select_refs.py`, and renamed `scripts/run_lot.py`.
+- [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 47 real airports (27 francophone + 20 European/UK hubs), 513 unique real waypoints + procedural 5-letter fixes in both EN and FR, 76 airlines, multi-shard `select_refs.py`, `scripts/audit_text_en.py`, and renamed `scripts/run_lot.py`.
 
 ### Current Limitations & Next Steps
 - **UWB `bad=0.20` & p10 DNSMOS SIG tail (`2.8` synth vs `1.9` real)**: a calibration job is running on Kaggle CPU (`difficulty.py` + UWB overdrive/narrowband sweep + `wild` benchmark) to quantitatively close the UWB worst-10% speech-distortion gap while preserving neutral-listener WER and LTAS alignment.

@@ -160,6 +160,8 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     'klm': 'K L M', 'csa': 'C S A', 'sky travel': 'Skaï Travel', 'air hop': 'Air Hop', 'france soleil': 'France Soleil',
     'air france': 'Air France', 'reunion': 'Réunion', 'french west': 'Frentch Ouest', 'corsica': 'Corsica',
     'corsair': 'Corsair', 'air algerie': 'Air Algérie', 'royal air maroc': 'Royal Air Maroc',
+    'cityhopper': 'Siti Opeur', 'virgin': 'Veurdjine', 'american': 'Américanne', 'singapore': 'Singapour',
+    'icelandair': 'Aïcelande Air', 'discover': 'Discoveur', 'sunexpress': 'Seune Express',
     # alphabet as French crews say it
     'alfa': 'Alpha', 'charlie': 'Charli', 'echo': 'Écho', 'hotel': 'Hôtel', 'juliett': 'Juliette', 'mike': 'Maïk',
     'november': 'Novembeur', 'quebec': 'Québec', 'romeo': 'Roméo', 'uniform': 'Uniforme', 'whiskey': 'Ouiski',

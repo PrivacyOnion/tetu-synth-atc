@@ -155,6 +155,7 @@ def build_plan(num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2
             'role': meta['role'],
             'scenario': meta['scenario'],
             'kind': meta['kind'],
+            'cs_home': meta.get('cs_home', 'eu'),
             'seed': en_seed - 1,
             'speaker_id': spk_id,
             'text': text,
@@ -232,26 +233,31 @@ def _export_parquet(jsonl_path, parquet_path):
 
 
 def synthesize_en(records, out_dir, done_ids, save_clean=False):
-    import numpy as np
     import soundfile as sf
     from tsa import gen4 as G
-    from tsa import radio4 as R4
 
     synth = G.Synth4(P.MODELS_DIR)
-    chans = {st: R4.Channel(style=st) for st in ('atco2', 'uwb', 'wild')}
     completed = 0
-    for idx, rec in enumerate(records):
+    for rec in records:
         if rec['id'] in done_ids:
             continue
         wav_dir = os.path.join(out_dir, rec['split'], 'wav')
         os.makedirs(wav_dir, exist_ok=True)
-        z, meta, y_clean = synth.sample(idx, rec['seed'], style=rec['style'], want_clean=True)
+        force_spk = None
+        if '::' in rec.get('speaker_id', ''):
+            m_name, sid_str = rec['speaker_id'].rsplit('::', 1)
+            force_spk = (m_name, int(sid_str))
+        z, meta, y_clean = synth.synth_utterance(
+            rec['tts_segments'], rec, rec['seed'], style=rec['style'],
+            force_speaker=force_spk, want_clean=True,
+        )
         wav_rel = os.path.join(rec['split'], 'wav', f"{rec['id']}.wav").replace('\\', '/')
         sf.write(os.path.join(out_dir, wav_rel), z, 16000, subtype='PCM_16')
         if save_clean:
             clean_dir = os.path.join(out_dir, rec['split'], 'clean')
             os.makedirs(clean_dir, exist_ok=True)
             sf.write(os.path.join(clean_dir, f"{rec['id']}.wav"), y_clean, 16000, subtype='PCM_16')
+        actual_spk = rec['speaker_id'] if force_spk else f"{meta['tts']['voice']}::{meta['tts']['speaker']}"
         out_rec = {
             'id': rec['id'],
             'split': rec['split'],
@@ -259,7 +265,7 @@ def synthesize_en(records, out_dir, done_ids, save_clean=False):
             'style': rec['style'],
             'role': meta['role'],
             'scenario': meta['scenario'],
-            'speaker_id': f"{meta['tts']['voice']}::{meta['tts']['speaker']}",
+            'speaker_id': actual_spk,
             'audio_path': wav_rel,
             'duration_s': round(len(z) / 16000.0, 3),
             'text': meta['text'],

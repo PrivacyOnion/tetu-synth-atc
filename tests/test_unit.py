@@ -146,3 +146,33 @@ def test_generate_dataset_dry_run_speaker_disjoint_and_resume(tmp_path):
     # Resuming should write 0 new items
     s2 = GD.main(['--out', str(out), '--num-en', '40', '--num-fr', '40', '--val-ratio', '0.2', '--dry-run', '--resume'])
     assert s2['written'] == 0
+
+
+def test_all_scenarios_and_airlines_integrity():
+    from tsa import atc_text as T
+
+    names = [s['name'] for s in T.SCENARIOS]
+    assert len(names) == len(set(names)) == 47
+    for s in T.SCENARIOS:
+        assert s['rwy'], f"Empty runways for {s['name']}"
+        assert s['wpt'], f"Empty waypoints for {s['name']}"
+        assert s['dest'], f"Empty destinations for {s['name']}"
+        assert 'twr' in s['fac'], f"Missing twr facility for {s['name']}"
+        for w in s['wpt']:
+            assert w == w.lower(), f"Uppercase waypoint {w} in {s['name']}"
+    assert len(T.AIRLINES) == 76
+
+
+def test_radio4_extreme_inputs_safe():
+    from tsa import radio4 as R4
+
+    cases = [
+        (0.05 * np.random.default_rng(1).standard_normal(1280)).astype(np.float32),
+        np.zeros(16000, dtype=np.float32),
+        np.sign(np.sin(2 * np.pi * 440 * np.arange(16000) / 16000)).astype(np.float32),
+    ]
+    for st in ('atco2', 'uwb', 'wild'):
+        ch = R4.Channel(style=st)
+        for sig in cases:
+            z, _ = ch(sig, np.random.default_rng(7), role='pilot')
+            assert z.dtype == np.float32 and len(z) > 0 and np.isfinite(z).all()

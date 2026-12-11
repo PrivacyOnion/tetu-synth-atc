@@ -36,8 +36,10 @@ jobs:
       - name: Run smoke tests
         run: python tests/test_smoke.py
 
-      - name: Run strict French phraseology audit (3,000 utterances)
-        run: python scripts/audit_text_fr.py 3000 --strict
+      - name: Run strict French & English phraseology audits
+        run: |
+          python scripts/audit_text_fr.py 3000 --strict
+          python scripts/audit_text_en.py 3000 --strict
 
       - name: Run pytest suite
         run: pytest -v

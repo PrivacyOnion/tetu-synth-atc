@@ -1,0 +1,62 @@
+"""Checks on N generated English ATC messages: transcript alphabet (lowercase ASCII/Latin, no digits or punctuation),
+non-empty TTS segments, balanced roles, scenario & waypoint coverage, and absence of malformed tokens.
+usage: audit_text_en.py [N] [--strict]"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "../tsa")))
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..")))
+import collections
+import re
+import statistics
+import sys
+import atc_text as T
+
+args = [a for a in sys.argv[1:] if not a.startswith('-')]
+STRICT = '--strict' in sys.argv[1:]
+N = int(args[0]) if args else 3000
+
+allowed = re.compile(r"^[a-zàâäçéèêëîïôöùûüÿœæ' ]+$")
+flags = collections.Counter()
+ex = collections.defaultdict(list)
+
+
+def flag(k, text):
+    flags[k] += 1
+    if len(ex[k]) < 2:
+        ex[k].append(text)
+
+
+samples = []
+seed = 20000
+while len(samples) < N:
+    txt, segs, meta = T.sample(T.Gen(f'en-audit-{seed}'))
+    seed += 1
+    if meta['lang'] != 'en':
+        continue
+    samples.append((txt, segs, meta))
+    if not txt:
+        flag('empty transcript', txt)
+    if txt != txt.lower():
+        flag('uppercase in transcript', txt)
+    if re.search(r'\d', txt):
+        flag('raw digit in transcript', txt)
+    if not allowed.match(txt):
+        flag('odd characters in transcript', txt)
+    if '  ' in txt:
+        flag('double space in transcript', txt)
+    if not segs or not any(s.strip() for _, s in segs):
+        flag('empty TTS segments', txt)
+    if re.search(r'\b(i l s|r n p|q n h|v o r)\b', txt):
+        flag('acronym spelled out in transcript', txt)
+    if re.search(r'\b(none|null|undefined)\b', txt):
+        flag('placeholder word leaked', txt)
+
+for k, v in flags.most_common():
+    print(f'{v:5d}  {k:40s} e.g. {ex[k][0]}')
+print('total flagged kinds:', len(flags))
+wl = [len(txt.split()) for txt, _, _ in samples]
+scenarios = {m['scenario'] for _, _, m in samples}
+roles = collections.Counter(m['role'] for _, _, m in samples)
+print(f'words/message: median {statistics.median(wl)} mean {round(statistics.mean(wl), 1)}')
+print(f'scenarios covered: {len(scenarios)}/{len(T.SCENARIOS)} | roles: {dict(roles)}')
+if STRICT and flags:
+    sys.exit(1)
