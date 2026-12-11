@@ -1,0 +1,53 @@
+# AGENT.md — Tetu Synth ATC (TSA) Engineering Guide
+
+## Goal
+- Generate realistic bilingual (**EN / FR**) synthetic ATC radio speech (controller & pilot) to train `wav2vec2` ASR models, matching the acoustic difficulty of two real reference corpora:
+  - **ATCO2**: volunteer SDR VHF feeds, 16 kHz.
+  - **UWB-ATCC**: ACC tower recorder, 8 kHz (G.711 A-law).
+- Output format: `16 kHz`, `16-bit`, mono WAV + normalized lowercase transcript (spoken numbers written out, single-token acronyms such as `ils`, `rnp`, `qnh`).
+
+## Validation Principles
+- Realism is proven through quantitative measurement against held-out real recordings, never by ear alone. Target listening difficulty must match real data: neither easier nor harder.
+- The `v4.8` English voices (`tsa/gen4.py`) are the frozen reference baseline: do not alter them without measured justification.
+- ASR models are used strictly as intelligibility measurement instruments.
+
+## Hard Constraints
+- Held-out evaluation clips (`$TSA_EVAL_DIR/*.parquet`: ATCO2 and UWB-ATCC) are reserved exclusively for measurement. They must **never** enter training data or be used as TTS voice prompts.
+- Never execute unverified remote code (`torch.hub` with `trust_repo=True`).
+- Preserve Chatterbox Perth watermarking (keep `setuptools<81` inside the dedicated Chatterbox venv).
+- On limited CPU hardware (no GPU), do not run two heavy jobs concurrently (Chatterbox, ASR, DNSMOS).
+- Run Hugging Face models offline (`HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1`) unless explicitly downloading a new model.
+
+## Architecture Map
+1. **Phraseology**
+   - `tsa/atc_text.py`: English ICAO grammar, callsigns, 11 airport scenarios, per-segment code-switching (`Utt.segments()`).
+   - `tsa/fr_gen.py`: French ATC v5 (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 66-entry `TTS_RESPELL`).
+   - `scripts/audit_text_fr.py`: automated 10-invariant check on 3,000 French utterances.
+2. **Voices & Phonological Transfer**
+   - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).
+   - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 54 screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`).
+   - `tsa/fr_post.py`: `pyworld` DIO + centroid trimming, truncation detection, unvoiced breath replacement (50–200 ms pauses at `-70 dBFS`), `ffmpeg atempo` syllable-rate pacing.
+   - `tsa/fr_quality.py`: offline French ASR (`bofenghuang/asr-wav2vec2-ctc-french`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
+3. **Physical VHF AM Radio Channel**
+   - `tsa/radio4.py`: `Channel(style)(y, rng, role) -> (z, info)` for `atco2` and `uwb`.
+   - Stages: PTT-gated cockpit/room scene → boom mic + LTAS-calibrated `voice_eq` + feed-forward ALC + asymmetric `tanh`/hard clip + TX filter → AM carrier modulation + key ramps + fading + RF AWGN (CNR) → SDR/narrow IF + envelope detector + carrier-driven AGC + coupling high-pass + squelch + 50 Hz hum → 16 kHz peak-normalized (ATCO2) or 511-tap Kaiser FIR 8 kHz + G.711 A-law (UWB).
+4. **Calibration & Lots**
+   - `scripts/difficulty.py STYLE [json_overrides] [draws]`: neutral listener (`wav2vec2` fine-tuned on ATCOSIM only) + DNSMOS on 140-voice English bank.
+   - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
+   - `scripts/iter_fr51.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
+
+## Current State (`v5.2-dev`)
+- **LTAS alignment**: mean spectral error reduced from `2.7 → 1.2 dB` (ATCO2) and `3.0 → 0.9 dB` (UWB) via `voice_eq`.
+- **Neutral listener calibration (2 draws/voice)**:
+  - ATCO2: `80.6%` WER vs `79.5%` real; `63%` vs `63%` very hard; median BAK `2.22` vs `2.07`.
+  - UWB: `82.6%` WER vs `80.6%` real; `67%` vs `60%` very hard; median BAK `2.87` vs `2.99`.
+  - UWB `bad` parameter adjusted from `0.25` to `0.20` (pending re-verification with `python3 scripts/difficulty.py uwb '' 2`).
+- **Chatterbox recipe (`v5.1+`)**:
+  ```json
+  {"exag":[0.3,0.4],"cfg":[0.45,0.55],"temp":0.7,"fast":1.2,"p_fast":0.3,"cfg_fast":[0.55,0.65],"p_female":0.35,"per_max":0.15}
+  ```
+
+## Known Limits & Next Steps
+- **DNSMOS SIG tail in UWB**: synthetic p10 remains cleaner than real (`2.8` vs `1.9`) even though neutral-listener WER matches.
+- **French voice pool**: currently 54 VoxPopuli FR speakers (test split); expand via VoxPopuli FR `train` split + `scripts/select_refs.py`.
+- **French intelligibility metric**: general French ASR does not know ATC callsigns — track `per()` (phoneme error rate), not raw WER, and enforce strict rejection (`PER > 0.15`) during full-scale generation.

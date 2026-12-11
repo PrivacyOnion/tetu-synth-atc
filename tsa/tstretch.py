@@ -1,0 +1,25 @@
+"""Time stretching for speech (speed up without changing pitch) through ffmpeg.
+engine 'atempo' = ffmpeg WSOLA (v5.0) ; 'rb' = Rubber Band with speech settings (formants kept, short window,
+smooth transients) ; 'rbq' = Rubber Band, standard window, pitch quality mode."""
+import subprocess
+import numpy as np
+
+RB = {
+    'rb': 'transients=smooth:detector=soft:window=short:formant=preserved:phase=laminar',
+    'rbq': 'transients=mixed:detector=compound:window=standard:formant=preserved:pitchq=quality',
+    'rbc': 'transients=crisp:detector=compound:window=standard:formant=preserved',
+}
+
+
+def stretch(y, factor, engine='rb', sr=16000):
+    """factor > 1 = faster"""
+    if abs(factor - 1) < 0.01:
+        return np.asarray(y, np.float32)
+    pcm = (np.clip(y, -1, 1) * 32767).astype('<i2').tobytes()
+    flt = f'atempo={factor:.4f}' if engine == 'atempo' else f'rubberband=tempo={factor:.4f}:{RB[engine]}'
+    p = subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 's16le', '-ar', str(sr), '-ac', '1', '-i', 'pipe:0',
+                        '-filter:a', flt, '-f', 's16le', '-ar', str(sr), '-ac', '1', 'pipe:1'],
+                       input=pcm, capture_output=True)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.decode()[:300])
+    return np.frombuffer(p.stdout, dtype='<i2').astype(np.float32) / 32767

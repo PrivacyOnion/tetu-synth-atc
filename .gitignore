@@ -1,0 +1,42 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+venv_cb/
+
+# Models, held-out evaluation sets & downloaded corpora
+models/
+evaldata/
+eval_out/
+dl_uwb/
+dl_vox/
+vox_refs/
+vox_refs2/
+vox_refs2_fast/
+
+# Generated audio, test lots & archives
+iter/
+work/
+output/
+zips/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.tar
+*.tar.gz
+*.tar.xz
+*.zip
+*.parquet
+*.onnx
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

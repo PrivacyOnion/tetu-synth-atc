@@ -1,0 +1,194 @@
+# Tetu Synth ATC (TSA)
+
+**Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
+
+Instead of relying on ad-hoc audio augmentation or LLM hallucinations, TSA combines a **deterministic stochastic ATC grammar**, **IPA phonological transfer across 21 L2 accents**, **screened neural TTS** (Piper/VITS ONNX for English, Chatterbox Multilingual for French), a **physically coherent VHF AM radio channel**, and **objective calibration** against real-world ATC corpora (**ATCO2** at 16 kHz and **UWB-ATCC** at 8 kHz) with zero evaluation data leakage.
+
+---
+
+## Pipeline Overview
+
+```mermaid
+flowchart LR
+    A["1. Phraseology\natc_text.py / fr_gen.py"] --> B["2. Accents & TTS\nEN: Piper ONNX (21 L2)\nFR: Chatterbox 24 kHz"]
+    B --> C["3. FR Cleanup & Gate\nfr_post.py / fr_quality.py\nPER <= 15% (<= 3 tries)"]
+    C --> D["4. VHF AM Channel\nradio4.py\nATCO2 16k / UWB 8k G.711"]
+    D --> E["5. Calibration\ndifficulty.py / ltas_check.py\nNeutral ASR · LTAS · DNSMOS"]
+    E -. Closed-loop tuning .-> D
+```
+
+### Core Components
+
+1. **Deterministic Bilingual Phraseology (`tsa/atc_text.py`, `tsa/fr_gen.py`)**
+   - Grounded in **11 real European airports** (`LFPG`, `LFPO`, `LFLL`, `LFMN`, `LFSB`, `LFBO`, `LSGG`, `LSGS`, `LKPR`, `LKTB`, `LSZH`) with authentic runways, waypoints, ATC units, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
+   - **60 weighted airlines**, General Aviation registrations with realistic abbreviation (`F-GABC → F-BC`), helicopters, and realistic callsign placement (controller first, pilot readback last).
+   - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
+   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 66 French pronunciation respellings (`TTS_RESPELL`).
+   - Automated domain audit (`scripts/audit_text_fr.py`) validating 10 invariants across 3,000 generated utterances.
+
+2. **Phonological Transfer & Multi-Accent Speech (`tsa/voices.py`, `tsa/gen4.py`)**
+   - **21 English L2 accent profiles** (`fr`, `de`, `es`, `it`, `pt`, `nl`, `cs`, `sk`, `pl`, `ru`, `uk`, `ro`, `hu`, `tr`, `ar`, `sv`, `da`, `fi`, `el`, `vi`, `hi`), **4 French L2 profiles**, plus real **L2-ARCTIC** speakers.
+   - Per-segment `espeak-ng` IPA phonemization → probabilistic L1 transfer rules (`s ~ Beta(2.0, 2.6)`) → constrained strictly to each voice's calibrated phoneme inventory (`vo.inventory()` + `FALLBACK`), avoiding unlearned-phoneme artifacts (such as rolled `r` collapsing into an American flap).
+   - **English (`gen4.py`)**: **412 screened speakers** across 21 Piper/VITS ONNX models (`WER <= 12%`, `DNSMOS SIG >= 3.0`), per-speaker `sec_per_phone` speaking-rate targeting (`3.7` ATCO / `3.5` pilot wps), ±0.5 semitone timbre jitter, and automatic duration-outlier rejection.
+   - **French (`scripts/select_refs.py`, `scripts/cb_batch.py`)**: Chatterbox Multilingual (24 kHz, GPU/CPU resumable batching) conditioned on **54 radio-like VoxPopuli FR (CC0) prompts** selected out of 137 via composite z-score (`+art_rate`, `+syl_rate`, `-f0_sd`, `-pause_frac`, `-t20`, `-floor_db`) and densest 8-second window extraction.
+
+3. **French Post-Processing & Phoneme Quality Gate (`tsa/fr_post.py`, `tsa/fr_quality.py`)**
+   - `pyworld` DIO pitch + spectral centroid trimming (`> 3.5 kHz` preserves sibilants) and end-of-utterance truncation rejection.
+   - Unvoiced breath removal (`F0 = 0`, `< p90 - 20 dB`, centroid `< 3.2 kHz`, `>= 120 ms`) replaced by realistic 50–200 ms radio pauses (`-70 dBFS` noise floor, 8 ms crossfades) so the radio ALC never pumps speaker inhalations.
+   - Speaking-rate alignment via `ffmpeg atempo` (`DNSMOS SIG 3.41` vs `3.09` for Rubber Band at ×1.3).
+   - Offline French ASR (`wav2vec2-ctc-french`) + `espeak` **Phoneme Error Rate (PER <= 15%)** quality gate with up to 3 attempts (rotating speaker on retry).
+
+4. **Physically Coherent VHF AM Radio Channel (`tsa/radio4.py`)**
+   - **PTT-gated talker scene**: cockpit acoustics (jet 55%, piston 22%, turboprop 15%, helicopter 8% with 14–24 Hz rotor modulation) or control-room ambience, plus 20% late key-up (`30–150 ms`).
+   - **Mic & TX processor**: boom mic EQ, LTAS-calibrated RBJ `voice_eq`, feed-forward two-time-constant **ALC** (voice + background pumping), asymmetric `tanh` soft clipping + hard clipping, 300–3400 Hz audio filtering.
+   - **AM link & propagation**: carrier envelope `car * max(1 + m * x, 0)`, key-up/down ramps, carrier shift, slow + deep fading (`8–20 dB`), complex additive RF noise (CNR).
+   - **Receiver & recorder**: wideband SDR (**ATCO2**, 16 kHz peak-normalized, 50 Hz mains hum) or narrow IF (**UWB-ATCC**, squelch, 511-tap Kaiser FIR decimation to 8 kHz + **G.711 A-law** `A = 87.6` resampled cleanly back to 16 kHz).
+
+---
+
+## Objective Calibration Results (`v5.2-dev`)
+
+Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. Evaluation clips are strictly isolated and never used for training or voice cloning.
+
+Two independent judges evaluate a 140-voice English bank (`2 draws/voice`) against 300 real clips per corpus:
+- **Neutral listener (`scripts/difficulty.py`)**: `wav2vec2-large` fine-tuned on **ATCOSIM only** (knows ATC vocabulary, never heard ATCO2 or UWB radios).
+- **Spectral & perceptual judges (`scripts/ltas_check.py`, DNSMOS P.835)**: 200 Hz band Long-Term Average Speech Spectrum (`300–3700 Hz`) on active speech frames + DNSMOS (`SIG`, `BAK`, `OVRL`).
+
+| Corpus | Mean LTAS Error (v5.1 → v5.2) | Neutral Listener WER (v5.1 → v5.2 / **Real**) | Very Hard Clips `>=80% WER` (v5.1 → v5.2 / **Real**) | Median DNSMOS BAK (v5.2 / **Real**) |
+|---|---|---|---|---|
+| **ATCO2** (16 kHz SDR) | `2.7 dB → 1.2 dB` (-56%) | `70.0% → 80.6%` / **79.5%** | `46% → 63%` / **63%** | `2.22` / **2.07** |
+| **UWB-ATCC** (8 kHz Tower) | `3.0 dB → 0.9 dB` (-70%) | `58.0% → 82.6%` / **80.6%** | `29% → 67%` / **60%** | `2.87` / **2.99** |
+
+> *Note: Following the v5.2 measurement above, UWB weak-transmission probability (`bad`) was tuned from `0.25` to `0.20` to bring the very-hard tail closer to `60%`. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4` to match Chatterbox brightness to the calibrated English baseline.*
+
+---
+
+## Repository Structure
+
+```text
+tetu-synth-atc/
+├── tsa/                      # Core Python library
+│   ├── paths.py              # Centralized environment-configurable paths
+│   ├── atc_text.py           # English ICAO phraseology & code-switching
+│   ├── fr_gen.py             # French ATC phraseology v5 (SERA.14035)
+│   ├── voices.py             # IPA phonological transfer (21 EN / 4 FR accents)
+│   ├── gen.py                # VoicePool, accent sampler & shared helpers
+│   ├── gen4.py               # English Piper/VITS ONNX synthesis & prosody
+│   ├── fr_post.py            # French trim, breath removal & atempo pacing
+│   ├── fr_quality.py         # French ASR, espeak PER & DNSMOS scoring
+│   ├── radio4.py             # Physical VHF AM channel model (ATCO2 & UWB)
+│   ├── metrics4.py           # Signal-level metrics & WER normalization
+│   ├── audit_audio.py        # Prosody, F0, pause & decay auditing
+│   ├── tstretch.py           # ffmpeg atempo / Rubber Band wrapper
+│   └── noise_shape.py        # Inter-word noise spectral shape analysis
+├── scripts/                  # CLI workflows (generation, calibration, audit)
+│   ├── iter_fr51.py          # 3-phase v5.x lot runner (voices / repost / final)
+│   ├── cb_batch.py           # Resumable Chatterbox Multilingual batch runner
+│   ├── difficulty.py         # Neutral listener + DNSMOS calibration
+│   ├── ltas_check.py         # 200 Hz LTAS real vs synthetic comparison
+│   ├── chan_tune.py          # Channel noise & DNSMOS distribution tuner
+│   ├── chan_check.py         # Quick channel diagnostics
+│   ├── gen_en_bank.py        # Generate 140-voice English calibration bank
+│   ├── select_refs.py        # VoxPopuli FR radio-likeness prompt selector
+│   ├── screen_speakers.py    # Screen Piper speakers (WER / DNSMOS / spp)
+│   ├── get_models.py         # Download Piper ONNX models from catalog
+│   ├── audit_text_fr.py      # Run 10 domain invariants on 3,000 FR texts
+│   ├── run_audit.py          # Prosody/rhythm batch audit
+│   └── eval_accents.py       # Accent intelligibility evaluation
+├── data/                     # Lightweight metadata & spectral references
+│   ├── model_list.txt        # 56 Piper ONNX voice models
+│   ├── speakers.json         # Screened speaker catalog (412 EN + 129 FR)
+│   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (137 -> 54 pool)
+│   └── ref/                  # Compressed reference LTAS statistics
+├── tests/
+│   └── test_smoke.py         # Fast smoke tests (grammar, invariants, radio4)
+├── AGENT.md                  # Engineering conventions & known limits
+├── requirements.txt          # Python dependencies
+└── LICENSE                   # MIT License
+```
+
+---
+
+## Quickstart
+
+### 1. Installation
+
+Requires Python 3.10+ and `ffmpeg` on `PATH`.
+
+```bash
+git clone https://github.com/PrivacyOnion/tetu-synth-atc.git
+cd tetu-synth-atc
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Chatterbox Multilingual runs in a dedicated virtual environment (default `./venv_cb`, preserving Perth watermarking with `setuptools<81`) referenced via `TSA_CB_PYTHON`.
+
+### 2. Smoke Test & Phraseology Audit
+
+```bash
+python3 tests/test_smoke.py
+python3 scripts/audit_text_fr.py 3000
+```
+
+### 3. Download Piper Models & Run Calibration
+
+```bash
+# Download Piper/VITS ONNX voice models into ./models
+python3 scripts/get_models.py
+
+# Build the 140-voice clean English calibration bank
+python3 scripts/gen_en_bank.py iter/enbank 140
+
+# Measure LTAS and neutral-listener difficulty against held-out real clips
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/ltas_check.py uwb
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/difficulty.py uwb '' 2
+```
+
+### 4. Generate a Bilingual Test Lot (`v5.x`)
+
+```bash
+RECIPE='{"exag":[0.3,0.4],"cfg":[0.45,0.55],"temp":0.7,"fast":1.2,"p_fast":0.3,"cfg_fast":[0.55,0.65],"p_female":0.35,"per_max":0.15}'
+
+# Phase 1: Synthesize French candidates (Chatterbox) + PER quality gate (<= 3 tries)
+python3 scripts/iter_fr51.py voices v5.2 v4.8 26 "$RECIPE"
+
+# Phase 2 (optional): Re-run post-processing without re-running TTS
+python3 scripts/iter_fr51.py repost v5.2 v4.8 26 "$RECIPE"
+
+# Phase 3: Apply radio4 VHF channel to FR + EN voices and write report.json
+python3 scripts/iter_fr51.py final v5.2 v4.8 26 "$RECIPE"
+```
+
+---
+
+## Environment Variables (`tsa/paths.py`)
+
+All paths default relative to the repository root and can be overridden via `TSA_*` (or legacy `ATC_*`) environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TSA_MODELS_DIR` | `./models` | Piper/VITS ONNX voice models |
+| `TSA_CB_PYTHON` | `./venv_cb/bin/python` | Dedicated Chatterbox Python interpreter |
+| `TSA_EVAL_DIR` | `./evaldata` | Held-out `atco2.parquet` / `uwb_test.parquet` (measurement only) |
+| `TSA_ITER_DIR` | `./iter` | Test lots and English calibration bank |
+| `TSA_REF_DIR` | `./data/ref` | Reference LTAS statistics |
+| `TSA_VOX_PARQUET` | `./dl_vox/fr_test0.parquet` | VoxPopuli FR (CC0) source parquet |
+| `TSA_VOX_REFS2_DIR` | `./vox_refs2` | Extracted 8-second French voice prompts |
+| `TSA_OUT_DIR` | `./output` | Production output directory |
+| `CB_DEVICE` | auto (`cuda`/`cpu`) | Device override for `scripts/cb_batch.py` |
+| `CB_THREADS` | `2` | CPU thread cap for Chatterbox |
+
+---
+
+## Output Format
+
+- **Audio**: `WAV`, `16 kHz`, `16-bit PCM`, mono.
+- **Transcript**: lowercase words without punctuation, spoken numbers written out (`niveau cent vingt`, `one two zero`), acronyms as single tokens (`ils`, `rnp`, `qnh`).
+- **Metadata**: JSON sidecar with speaker/accent details, speaking rate, PER, aircraft scene, ALC gain reduction, CNR, fading, and recorder profile.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).

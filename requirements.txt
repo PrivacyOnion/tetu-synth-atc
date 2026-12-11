@@ -1,0 +1,20 @@
+# Core synthesis, DSP & phraseology
+numpy>=1.24
+scipy>=1.11
+soundfile>=0.12
+soxr>=0.3.7
+onnxruntime>=1.17
+espeakng-loader>=0.2
+phonemizer-fork>=3.3
+pyworld>=0.3.4
+
+# Calibration, auditing & ASR/DNSMOS measurement
+pandas>=2.0
+pyarrow>=14.0
+torch>=2.2
+transformers>=4.40
+speechmos>=0.0.2
+
+# Note: Chatterbox Multilingual (scripts/cb_batch.py) runs in a separate venv
+# (default ./venv_cb, configurable via TSA_CB_PYTHON) with setuptools<81 to
+# preserve Perth watermarking.
