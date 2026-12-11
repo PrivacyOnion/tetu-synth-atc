@@ -405,6 +405,10 @@ def synthesize_fr(records, fr_pools, fr_by_spk, out_dir, done_ids, per_max=0.15,
 
 
 def parse_args(argv=None):
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument('--config')
+    pre_args, _ = pre.parse_known_args(argv)
+
     ap = argparse.ArgumentParser(description='Generate a speaker-disjoint bilingual ATC dataset with TSA.')
     ap.add_argument('--config', help='Optional JSON config file (CLI flags override config values)')
     ap.add_argument('--out', default=P.OUT_DIR, help='Output dataset directory')
@@ -420,14 +424,16 @@ def parse_args(argv=None):
     ap.add_argument('--save-clean', action='store_true', help='Also save pre-radio clean WAVs')
     ap.add_argument('--export-parquet', action='store_true', help='Export train.parquet & val.parquet via pyarrow')
     ap.add_argument('--dry-run', action='store_true', help='Write speaker-disjoint plan and manifests without TTS')
-    args = ap.parse_args(argv)
-    if args.config:
-        cfg = P.read_json(args.config)
+    if pre_args.config:
+        cfg = P.read_json(pre_args.config)
+        defaults = {}
         for k, v in cfg.items():
             attr = k.replace('-', '_')
-            if hasattr(args, attr):
-                setattr(args, attr, v)
-    return args
+            if isinstance(v, list) and attr in ('styles', 'style_weights'):
+                v = ','.join(str(x) for x in v)
+            defaults[attr] = v
+        ap.set_defaults(**defaults)
+    return ap.parse_args(argv)
 
 
 def main(argv=None):
@@ -452,6 +458,11 @@ def main(argv=None):
     if args.resume:
         done_ids |= _load_done_ids(os.path.join(args.out, 'train.jsonl'))
         done_ids |= _load_done_ids(os.path.join(args.out, 'val.jsonl'))
+    else:
+        for sp in ('train', 'val'):
+            mp = os.path.join(args.out, f'{sp}.jsonl')
+            if os.path.exists(mp):
+                os.remove(mp)
 
     if args.dry_run:
         written = 0

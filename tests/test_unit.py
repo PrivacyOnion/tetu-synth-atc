@@ -184,3 +184,24 @@ def test_tstretch_atempo_chain():
     assert TS._atempo_chain(1.25) == 'atempo=1.2500'
     assert TS._atempo_chain(2.5) == 'atempo=2.0000,atempo=1.2500'
     assert TS._atempo_chain(0.25) == 'atempo=0.5000,atempo=0.5000'
+
+
+def test_generate_dataset_config_override_and_clean_rerun(tmp_path):
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    cfg_path = tmp_path / 'cfg.json'
+    cfg_path.write_text(json.dumps({'num_en': 30, 'num_fr': 30, 'styles': ['atco2', 'wild'], 'style_weights': [0.7, 0.3]}), encoding='utf-8')
+    out = tmp_path / 'ds_cfg'
+    # CLI --num-en 10 must override config num_en=30
+    s1 = GD.main(['--config', str(cfg_path), '--out', str(out), '--num-en', '10', '--dry-run'])
+    assert s1['total_planned'] == 40
+    assert s1['styles'] == ['atco2', 'wild']
+
+    # Re-running without --resume must not duplicate JSONL lines
+    GD.main(['--config', str(cfg_path), '--out', str(out), '--num-en', '10', '--dry-run'])
+    n_lines = sum(
+        len([l for l in (out / f'{sp}.jsonl').read_text(encoding='utf-8').splitlines() if l.strip()])
+        for sp in ('train', 'val') if (out / f'{sp}.jsonl').exists()
+    )
+    assert n_lines == 40
