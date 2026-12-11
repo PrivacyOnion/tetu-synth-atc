@@ -82,7 +82,7 @@ for spk, r in sorted(best.items(), key=lambda kv: -kv[1]['score']):
     out.append(r)
 keys = ['file', 'spk', 'gender', 'score', 'syl_rate', 'art_rate', 'f0_sd', 'f0_rng', 'f0_med', 'pause_frac', 't20', 'floor_db', 'sig', 'bak',
         'ovrl', 'seg_dur', 'text']
-with open(f'{OUT}/refs2.csv', 'w', newline='') as f:
+with open(f'{OUT}/refs2.csv', 'w', newline='', encoding='utf-8') as f:
     w = csv.DictWriter(f, keys, extrasaction='ignore')
     w.writeheader()
     for r in out:

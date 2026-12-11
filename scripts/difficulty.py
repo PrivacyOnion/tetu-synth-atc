@@ -49,7 +49,7 @@ def clean_txt(t):
 os.makedirs(P.ITER_DIR, exist_ok=True)
 cache = os.path.join(P.ITER_DIR, f'diff_real_{STYLE}.json')
 if os.path.exists(cache):
-    real = json.load(open(cache))
+    real = P.read_json(cache)
 else:
     f = P.eval_parquet(STYLE)
     d = pd.read_parquet(f).sample(300, random_state=5)
@@ -64,7 +64,7 @@ else:
         if sr != 16000:
             y = soxr.resample(y, sr, 16000, quality='VHQ').astype(np.float32)
         real.append(judge(y, txt))
-    json.dump(real, open(cache, 'w'))
+    P.write_json(cache, real)
 
 cfg = dict(R4.STYLES[STYLE])
 cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items() if not k.startswith('_')})
@@ -75,7 +75,7 @@ for k, v in OV.items():                       # '_jet': [lo, hi] -> aircraft noi
 ch = R4.Channel(style='_d')
 ch.style = STYLE
 enbank = P.iter_dir('enbank')
-bank = json.load(open(os.path.join(enbank, 'meta.json')))
+bank = P.read_json(os.path.join(enbank, 'meta.json'))
 syn = []
 for k, m in enumerate(bank):
     y, _ = sf.read(os.path.join(enbank, 'clean', f"{m['name']}.wav"), dtype='float32')
@@ -99,4 +99,4 @@ def show(rows, name):
 
 print(STYLE, json.dumps(OV), 'draws', DRAWS)
 res = dict(real=show(real, 'real'), synth=show(syn, 'synth'))
-json.dump(dict(ov=OV, **res), open(os.path.join(P.ITER_DIR, f'diff_{STYLE}_last.json'), 'w'))
+P.write_json(os.path.join(P.ITER_DIR, f'diff_{STYLE}_last.json'), dict(ov=OV, **res))

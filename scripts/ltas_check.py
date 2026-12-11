@@ -37,7 +37,7 @@ R4.STYLES['_d'] = cfg
 ch = R4.Channel(style='_d')
 ch.style = STYLE
 enbank = P.iter_dir('enbank')
-bank = json.load(open(os.path.join(enbank, 'meta.json')))
+bank = P.read_json(os.path.join(enbank, 'meta.json'))
 syn = []
 for k, m in enumerate(bank):
     y, _ = sf.read(os.path.join(enbank, 'clean', f"{m['name']}.wav"), dtype='float32')

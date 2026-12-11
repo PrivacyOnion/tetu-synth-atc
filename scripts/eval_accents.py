@@ -78,4 +78,4 @@ for lang, voices, rulesets in (('en', [('vits-piper-en_GB-vctk-medium', 4), ('vi
         res[f'{lang}:{acc or "none"}'] = dict(wer=round(e / n, 3), example=ex)
         print(f'{lang}:{acc or "none":<6} wer {e / n:.3f}', '|', (ex[1][:70] if ex else ''), round(time.time() - T0), flush=True)
 os.makedirs(P.EVAL_OUT_DIR, exist_ok=True)
-json.dump(res, open(os.path.join(P.EVAL_OUT_DIR, f'accents_eval_{STRENGTH}.json'), 'w'), indent=1, ensure_ascii=False)
+P.write_json(os.path.join(P.EVAL_OUT_DIR, f'accents_eval_{STRENGTH}.json'), res, indent=1, ensure_ascii=False)

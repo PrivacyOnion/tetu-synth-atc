@@ -57,5 +57,5 @@ while len(metas) < N and seed < 700000 + 20 * N:
                       label=m['tts'].get('voice_label')))
     if k % 20 == 0:
         print('@@', k, flush=True)
-json.dump(metas, open(f'{OUT}/meta.json', 'w'), indent=1, ensure_ascii=False)
+P.write_json(f'{OUT}/meta.json', metas, indent=1, ensure_ascii=False)
 print('@@DONE', len(metas), roles)

@@ -56,8 +56,8 @@ run('real_atco2', parquet_items(P.eval_parquet('atco2')), 'en', False)
 
 def synth_items(tag, lang, use_tts_text=True):
     d = P.iter_dir(tag)
-    meta = json.load(open(os.path.join(d, 'meta.json')))
-    rep = json.load(open(os.path.join(d, 'report.json')))
+    meta = P.read_json(os.path.join(d, 'meta.json'))
+    rep = P.read_json(os.path.join(d, 'report.json'))
     out = []
     for r, m in zip(rep['samples'], meta):
         if m['lang'] != lang:
@@ -71,11 +71,12 @@ run('en_v4.8_clean', synth_items('v4.8', 'en'), 'en', True)
 run('fr_v4.8_clean', synth_items('v4.8', 'fr'), 'fr', True)
 run('fr_v5.0_clean', synth_items('v5.0', 'fr'), 'fr', True)
 d_v50 = P.iter_dir('v5.0')
-items = json.load(open(os.path.join(d_v50, 'items.json')))
+items = P.read_json(os.path.join(d_v50, 'items.json'))
 run('fr_v5.0_raw', [(os.path.join(d_v50, 'cb', f"{it['id']}.wav"), it['tts'], 24000) for it in items], 'fr', True)
 import csv
-refs = list(csv.DictReader(open(os.path.join(P.VOX_REFS_DIR, 'refs.csv'))))
+with open(os.path.join(P.VOX_REFS_DIR, 'refs.csv'), encoding='utf-8') as _f:
+    refs = list(csv.DictReader(_f))
 run('vox_refs', [(os.path.join(P.VOX_REFS_DIR, r['file']), r['text'], 16000) for r in refs], 'fr', True)
 for tag in EXTRA:
     run(f'fr_{tag}_clean', synth_items(tag, 'fr'), 'fr', True)
-json.dump({k: v for k, v in groups.items()}, open(OUT, 'w'), default=float)
+P.write_json(OUT, {k: v for k, v in groups.items()}, default=float)

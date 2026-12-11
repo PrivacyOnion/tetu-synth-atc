@@ -34,8 +34,8 @@ if __name__ == '__main__':
         out['real_' + name] = (np.median([x[0] for x in r], 0), np.median([x[1] for x in r], 0))
     tag = sys.argv[1]
     tag_dir = P.iter_dir(tag)
-    m = json.load(open(os.path.join(tag_dir, 'meta.json')))
-    rp = json.load(open(os.path.join(tag_dir, 'report.json')))['samples']
+    m = P.read_json(os.path.join(tag_dir, 'meta.json'))
+    rp = P.read_json(os.path.join(tag_dir, 'report.json'))['samples']
     for st in ('atco2', 'uwb'):
         r = []
         for mm, ss in zip(m, rp):

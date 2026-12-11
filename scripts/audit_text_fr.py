@@ -1,13 +1,15 @@
 """Checks on N generated French messages: transcript alphabet, respelling leaks into transcripts, spelled acronyms,
 and realism flags (GA at airline levels or speeds, handover to delivery, ground frequencies outside 121-122 MHz,
-mixed fox/foxtrot in one callsign, leftover odd phrases). usage: audit_text_fr.py [N]"""
+mixed fox/foxtrot in one callsign, leftover odd phrases). usage: audit_text_fr.py [N] [--strict]"""
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "../tsa")))
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..")))
 import sys, re, collections, statistics
 import fr_gen as F
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
+args = [a for a in sys.argv[1:] if not a.startswith('-')]
+STRICT = '--strict' in sys.argv[1:]
+N = int(args[0]) if args else 3000
 S = [F.sample(10000 + i) for i in range(N)]
 allowed = re.compile(r"^[a-zàâäçéèêëîïôöùûüÿœæ' ]+$")
 flags = collections.Counter()
@@ -51,3 +53,5 @@ print('total flagged kinds:', len(flags))
 wl = [len(s['text'].split()) for s in S]
 print('words/message: median', statistics.median(wl), 'mean', round(statistics.mean(wl), 1))
 print('commas per TTS text: mean', round(statistics.mean(s['tts'].count(',') for s in S), 2))
+if STRICT and flags:
+    sys.exit(1)

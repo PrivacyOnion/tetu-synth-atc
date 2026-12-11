@@ -224,7 +224,7 @@ class Msg:
         t = ' '.join(self.chunks).lower().replace('-', ' ').replace("’", "'")
         return ' '.join(t.split())
 
-    def tts(self, r=None, p_comma=1.0):
+    def tts(self, r=None, p_comma=1.0, max_commas=2):
         """p_comma: chance that a phrase join is written with a comma (the TTS pauses there)"""
         out = []
         for c in self.chunks:
@@ -233,8 +233,14 @@ class Msg:
                 s = re.sub(rf'(?<![\w\'])({re.escape(k)})(?![\w])', TTS_RESPELL[k], s)
             out.append(s)
         txt = out[0] if out else ''
+        commas = 0
         for s in out[1:]:
-            txt += (', ' if (r is None or r.random() < p_comma) else ' ') + s
+            use_comma = (r is None or r.random() < p_comma) and (max_commas is None or commas < max_commas)
+            if use_comma:
+                txt += ', ' + s
+                commas += 1
+            else:
+                txt += ' ' + s
         txt = txt[0].upper() + txt[1:] if txt else txt
         return txt + '.'
 

@@ -20,7 +20,7 @@ REF = {k: v[0][1].replace(',', '').replace('.', '') for k, v in SENT.items()}
 
 pool = G.Voices4(P.MODELS_DIR)
 models = [k for k, _ in pool.native_en] + ['vits-piper-en_US-l2arctic-medium'] + [k for k, _ in pool.fr]
-res = json.load(open(OUT)) if os.path.exists(OUT) else {}
+res = P.read_json(OUT) if os.path.exists(OUT) else {}
 
 from transformers import Wav2Vec2Processor, AutoModelForCTC
 ASR = {'en': 'Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-uwb-atcc-and-atcosim', 'fr': 'bofenghuang/asr-wav2vec2-ctc-french'}
@@ -74,9 +74,9 @@ for k in models:
         done[str(sid)] = dict(wer=round(wer(norm(REF[lang], lang), norm(hyp, lang)), 3), spp=round(len(y) / vo.sr / max(nph, 1), 4),
                               sig=round(float(q['sig_mos']), 2), ovrl=round(float(q['ovrl_mos']), 2), hyp=hyp)
         if len(done) % 25 == 0:
-            json.dump(res, open(OUT, 'w'))
+            P.write_json(OUT, res)
             print('@@', k, sid + 1, '/', vo.n_spk, round(time.time() - T0), flush=True)
-    json.dump(res, open(OUT, 'w'))
+    P.write_json(OUT, res)
     w = [v['wer'] for v in done.values()]
     print('@@MODEL', k, vo.n_spk, 'median wer', round(float(np.median(w)), 3), 'ok<=0.15', sum(x <= 0.15 for x in w), round(time.time() - T0), flush=True)
 print('@@DONE', round((time.time() - T0) / 60, 1))

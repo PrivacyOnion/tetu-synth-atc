@@ -30,7 +30,7 @@ def stats(x):
 os.makedirs(P.ITER_DIR, exist_ok=True)
 cache = os.path.join(P.ITER_DIR, f'real_chan_{STYLE}.json')
 if os.path.exists(cache):
-    real = json.load(open(cache))
+    real = P.read_json(cache)
 else:
     f = P.eval_parquet(STYLE)
     d = pd.read_parquet(f).sample(200, random_state=2)
@@ -44,7 +44,7 @@ else:
         if len(y) < 8000:
             continue
         real.append(stats(y))
-    json.dump(real, open(cache, 'w'))
+    P.write_json(cache, real)
 
 cfg = dict(R4.STYLES[STYLE])
 cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items()})

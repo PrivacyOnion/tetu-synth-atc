@@ -44,4 +44,4 @@ for st in ('atco2', 'uwb'):
         print(f'{st:5} {kind:6} synth   ' + ' '.join(f'{v:5.1f}' for v in syn[i]))
         print(f'{st:5} {kind:6} diff    ' + ' '.join(f'{b - a:5.1f}' for a, b in zip(real[st][i], syn[i])))
 os.makedirs(P.ITER_DIR, exist_ok=True)
-json.dump(res, open(os.path.join(P.ITER_DIR, 'chan_check.json'), 'w'))
+P.write_json(os.path.join(P.ITER_DIR, 'chan_check.json'), res)

@@ -13,15 +13,18 @@ DEVICE = os.environ.get('CB_DEVICE') or ('cuda' if torch.cuda.is_available() els
 JOBS, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 done = set()
-if os.path.exists(f'{OUT}/done.jsonl'):
-    done = {json.loads(l)['id'] for l in open(f'{OUT}/done.jsonl')}
-jobs = [json.loads(l) for l in open(JOBS) if l.strip()]
+done_path = os.path.join(OUT, 'done.jsonl')
+if os.path.exists(done_path):
+    with open(done_path, encoding='utf-8') as f:
+        done = {json.loads(l)['id'] for l in f if l.strip()}
+with open(JOBS, encoding='utf-8') as f:
+    jobs = [json.loads(l) for l in f if l.strip()]
 jobs = [j for j in jobs if j['id'] not in done]
 from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 T0 = time.time()
 model = ChatterboxMultilingualTTS.from_pretrained(device=DEVICE)
 print('@@LOADED', DEVICE, round(time.time() - T0), len(jobs), 'jobs', flush=True)
-with open(f'{OUT}/done.jsonl', 'a') as log:
+with open(done_path, 'a', encoding='utf-8') as log:
     for j in jobs:
         t1 = time.time()
         seed = int(j.get('seed', 0))

@@ -180,7 +180,7 @@ tetu-synth-atc/
 
 ### 1. System Prerequisites & Installation
 
-- **OS**: Linux / macOS / WSL recommended natively. *(On native Windows, `scripts/get_models.py` requires `bash`, `curl`, and `tar`, and `TSA_CB_PYTHON` should point to `venv_cb\Scripts\python.exe`.)*
+- **OS**: Linux, macOS, and Windows supported (`scripts/get_models.py` uses pure Python `urllib` + `tarfile`, and `TSA_CB_PYTHON` auto-detects `venv_cb/Scripts/python.exe` on Windows vs `venv_cb/bin/python` on POSIX).
 - **Tools**: Python 3.10+ and `ffmpeg` on `PATH` (compiled with **`librubberband`** if using `fast != 1.0` prompt stretching in `iter_fr51.py`).
 
 ```bash

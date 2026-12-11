@@ -43,14 +43,27 @@ OUT_DIR = _env_path('TSA_OUT_DIR', 'output', legacy_var='ATC_OUT_DIR')
 _tmp_env = os.environ.get('TSA_TMP_DIR') or os.environ.get('ATC_TMP_DIR')
 TMP_DIR = os.path.abspath(os.path.expanduser(_tmp_env)) if _tmp_env else tempfile.gettempdir()
 
+_CB_SUBDIR = ('Scripts', 'python.exe') if os.name == 'nt' else ('bin', 'python')
 CB_PYTHON = (
     os.environ.get('TSA_CB_PYTHON')
     or os.environ.get('ATC_CB_PYTHON')
-    or os.path.join(ROOT, 'venv_cb', 'bin', 'python')
+    or os.path.join(ROOT, 'venv_cb', *_CB_SUBDIR)
 )
 SPEAKERS_FILE = os.path.join(DATA_DIR, 'speakers.json')
 VOX_REFS2_CSV = os.path.join(DATA_DIR, 'vox_refs2.csv')
 MODEL_LIST = os.path.join(DATA_DIR, 'model_list.txt')
+
+
+def read_json(path):
+    import json
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def write_json(path, obj, **kwargs):
+    import json
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, **kwargs)
 
 
 def iter_dir(tag):

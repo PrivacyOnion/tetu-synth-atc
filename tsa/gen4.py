@@ -29,8 +29,12 @@ SPK_THR = {'en': (0.12, 3.0), 'fr': (0.2, 3.0)}   # screening: max word error ra
 
 
 def _inference_defaults(vo):
-    cfg = glob.glob(vo.dir + '/*.onnx.json')
-    inf = json.load(open(cfg[0])).get('inference', {}) if cfg else {}
+    cfg = glob.glob(os.path.join(vo.dir, '*.onnx.json'))
+    if cfg:
+        with open(cfg[0], encoding='utf-8') as f:
+            inf = json.load(f).get('inference', {})
+    else:
+        inf = {}
     return float(inf.get('noise_scale', 0.667)), float(inf.get('length_scale', 1.0)), float(inf.get('noise_w', 0.8))
 
 
@@ -118,7 +122,9 @@ class Voices4:
         # speakers that passed the screening (screen_speakers.py), with their own speaking rate
         self.good, self.spk_spp = {}, {}
         if os.path.exists(SPK_FILE):
-            for k, d in json.load(open(SPK_FILE)).items():
+            with open(SPK_FILE, encoding='utf-8') as f:
+                spk_data = json.load(f)
+            for k, d in spk_data.items():
                 if k not in self.v:
                     continue
                 mw, ms = SPK_THR['fr' if self.v[k].l1 == 'fr' else 'en']

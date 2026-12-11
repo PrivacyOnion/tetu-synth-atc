@@ -316,7 +316,8 @@ class Voice:
         cfgs = glob.glob(d + '/*.onnx.json')
         self.session = None
         if cfgs:
-            cfg = json.load(open(cfgs[0]))
+            with open(cfgs[0], encoding='utf-8') as f:
+                cfg = json.load(f)
             self.kind = 'piper'
             self.espeak = cfg['espeak']['voice']
             self.idmap = {k: v[0] for k, v in cfg['phoneme_id_map'].items()}
@@ -328,7 +329,10 @@ class Voice:
             self.kind = 'chars'
             self.espeak = 'fr-fr'
             self.idmap = {}
-            for line in open(d + '/tokens.txt', encoding='utf-8'):
+            tok_path = os.path.join(d, 'tokens.txt')
+            with open(tok_path, encoding='utf-8') as f:
+                lines = f.readlines()
+            for line in lines:
                 line = line.rstrip('\n')
                 if not line:
                     continue
@@ -337,7 +341,7 @@ class Voice:
                     tok = ' '
                 self.idmap[tok] = int(i)
             if ' ' not in self.idmap:
-                for line in open(d + '/tokens.txt', encoding='utf-8'):
+                for line in lines:
                     if line.startswith('  '):
                         self.idmap[' '] = int(line.split()[-1])
             self.n_spk = 1

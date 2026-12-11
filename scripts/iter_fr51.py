@@ -29,7 +29,8 @@ VENV = P.CB_PYTHON
 REFS_CSV = os.path.join(P.VOX_REFS2_DIR, 'refs2.csv')
 if not os.path.exists(REFS_CSV):
     REFS_CSV = P.VOX_REFS2_CSV
-R = list(csv.DictReader(open(REFS_CSV)))
+with open(REFS_CSV, encoding='utf-8') as _f:
+    R = list(csv.DictReader(_f))
 POOL = [r for r in R if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
         and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22]
 FAST = float(RC.get('fast', 1.0))
@@ -63,7 +64,7 @@ def pick_ref(gender, rng, avoid=()):
 
 # ------------------------------------------------------------------ items (balanced role x style)
 if PHASE in ('final', 'repost'):
-    items = json.load(open(f'{D}/items.json'))
+    items = P.read_json(f'{D}/items.json')
     for it in items:
         for r_ in it['refs']:
             if r_ in usage:
@@ -81,7 +82,7 @@ for i in range(NFR if PHASE == 'voices' else 0):
     items_new.append(dict(id=f'fr{i + 1:02d}', seed=seed, style=style, gender=gender, refs=[r['file']], cands=[], **s))
 if PHASE == 'voices':
     items = items_new
-    json.dump(items, open(f'{D}/items.json', 'w'), ensure_ascii=False, indent=1)
+    P.write_json(f'{D}/items.json', items, ensure_ascii=False, indent=1)
 
 SYL = {it['id']: A.n_syll(ipa) for it, ipa in zip(items, A.phonemes([it['tts'] for it in items], 'fr'))}
 
@@ -131,7 +132,7 @@ if PHASE == 'repost':
         for c in it['cands']:
             score(it, c)
     start = 1 + max(c['k'] for it in items for c in it['cands'])
-    json.dump(items, open(f'{D}/items.json', 'w'), ensure_ascii=False, indent=1)
+    P.write_json(f'{D}/items.json', items, ensure_ascii=False, indent=1)
 for rnd in range(start, start + 3 if PHASE == 'voices' else (start + 2 if PHASE == 'repost' else 0)):
     pend = [it for it in items if not it.get('ok')]
     if not pend:
@@ -148,15 +149,16 @@ for rnd in range(start, start + 3 if PHASE == 'voices' else (start + 2 if PHASE 
         jobs.append(dict(id=f"{it['id']}_c{rnd}", tts=it['tts'], ref=ref_path(ref, fast), exaggeration=ex, cfg=cfg,
                          temperature=RC.get('temp', 0.7), seed=it['seed'] * 10 + rnd))
     jp = f'{D}/jobs_r{rnd}.jsonl'
-    with open(jp, 'w') as f:
+    with open(jp, 'w', encoding='utf-8') as f:
         for j in jobs:
             f.write(json.dumps(j, ensure_ascii=False) + '\n')
     print(f'@@ROUND {rnd}: {len(jobs)} jobs', flush=True)
-    subprocess.run([VENV, os.path.join(P.SCRIPTS_DIR, 'cb_batch.py'), jp, os.path.join(D, 'cand')], check=True,
-                   env={**os.environ, 'CB_THREADS': '2'}, stdout=open(f'{D}/cb_r{rnd}.log', 'w'), stderr=subprocess.STDOUT)
+    with open(f'{D}/cb_r{rnd}.log', 'w', encoding='utf-8') as log_f:
+        subprocess.run([VENV, os.path.join(P.SCRIPTS_DIR, 'cb_batch.py'), jp, os.path.join(D, 'cand')], check=True,
+                       env={**os.environ, 'CB_THREADS': os.environ.get('CB_THREADS', '2')}, stdout=log_f, stderr=subprocess.STDOUT)
     for it in pend:
         score(it, it['cands'][-1])
-    json.dump(items, open(f'{D}/items.json', 'w'), ensure_ascii=False, indent=1)
+    P.write_json(f'{D}/items.json', items, ensure_ascii=False, indent=1)
 
 if PHASE in ('voices', 'repost'):
     sys.exit(0)
@@ -207,8 +209,8 @@ def asr_en(x):
         return pe.batch_decode(me(pe(x, sampling_rate=16000, return_tensors='pt').input_values).logits.argmax(-1))[0].lower()
 
 
-en_rep = json.load(open(os.path.join(EN_D, 'report.json')))
-en_meta = json.load(open(os.path.join(EN_D, 'meta.json')))
+en_rep = P.read_json(os.path.join(EN_D, 'report.json'))
+en_meta = P.read_json(os.path.join(EN_D, 'meta.json'))
 for k, (r_, m_) in enumerate(zip(en_rep['samples'], en_meta)):
     if m_['lang'] != 'en':
         continue
@@ -241,6 +243,6 @@ for st in ('atco2', 'uwb'):
     rep[f'{st}_sig_radio'] = round(float(np.median([r['sig_radio'] for r in sel])), 2)
     rep[f'{st}_bak_radio'] = round(float(np.median([r['bak_radio'] for r in sel])), 2)
     rep[f'{st}_chan'] = M.summarize([r['chan'] for r in sel])
-json.dump(rep, open(f'{D}/report.json', 'w'), indent=1, ensure_ascii=False, default=float)
-json.dump(metas, open(f'{D}/meta.json', 'w'), indent=1, ensure_ascii=False, default=str)
+P.write_json(f'{D}/report.json', rep, indent=1, ensure_ascii=False, default=float)
+P.write_json(f'{D}/meta.json', metas, indent=1, ensure_ascii=False, default=str)
 print('@@REPORT', json.dumps({k: v for k, v in rep.items() if k not in ('samples',)}, ensure_ascii=False, default=float))
