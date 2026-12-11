@@ -42,14 +42,14 @@ def test_atc_text_determinism_and_scenarios():
     t1, s1, m1 = T.sample(T.Gen(123))
     t2, s2, m2 = T.sample(T.Gen(123))
     assert (t1, s1, m1) == (t2, s2, m2)
-    assert len(T.SCENARIOS) == 11
+    assert len(T.SCENARIOS) >= 35
     seen = set()
-    for i in range(400):
+    for i in range(600):
         txt, segs, meta = T.sample(T.Gen(i))
         assert txt == txt.lower()
         assert segs
         seen.add(meta['scenario'])
-    assert len(seen) >= 8
+    assert len(seen) >= 20
 
 
 def test_fr_gen_invariants_and_swiss_numbers():

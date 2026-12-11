@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tetu-synth-atc"
-version = "1.1.0"
+version = "1.2.0"
 description = "Bilingual (EN/FR) synthetic ATC radio speech generator with IPA accent transfer, physical VHF AM modeling, and objective LTAS/ASR calibration."
 readme = "README.md"
 license = {text = "MIT"}

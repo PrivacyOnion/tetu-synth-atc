@@ -87,9 +87,16 @@ AIRLINES = [  # (telephony as spoken, home, weight)  home: fr = French speaking 
     ('tunair', 'tn', 0.6), ('nor shuttle', 'no', 0.6), ('fedex', 'us', 0.5), ('world express', 'de', 0.5),
     ('eurotrans', 'de', 0.4), ('swift', 'es', 0.3), ('bel avia', 'by', 0.2), ('time air', 'cz', 0.3),
     ('netjets', 'pt', 0.4), ('smart lynx', 'lv', 0.4), ('condor', 'de', 0.8), ('channex', 'uk', 0.6),
+    ('transavia', 'nl', 1.4), ('cityhopper', 'nl', 1.2), ('chalair', 'fr', 0.8), ('amelia', 'fr', 0.6),
+    ('europa', 'es', 1.2), ('pegasus', 'tr', 1.1), ('croatia', 'hr', 0.7), ('tarom', 'ro', 0.6),
+    ('air serbia', 'rs', 0.6), ('virgin', 'uk', 0.7), ('american', 'us', 0.9), ('singapore', 'sg', 0.6),
+    ('icelandair', 'is', 0.5), ('discover', 'de', 0.7), ('logan', 'uk', 0.6), ('sunexpress', 'tr', 0.8),
 ]
-REG_PREFIX = {'fr': ['f'], 'ch': ['h b'], 'cz': ['o k'], 'de': ['d'], 'uk': ['g'], 'be': ['o o'], 'it': ['i'],
-              'at': ['o e'], 'pl': ['s p']}
+REG_PREFIX = {
+    'fr': ['f'], 'ch': ['h b'], 'cz': ['o k'], 'de': ['d'], 'uk': ['g'], 'be': ['o o'], 'it': ['i'],
+    'at': ['o e'], 'pl': ['s p'], 'nl': ['p h'], 'es': ['e c'], 'lu': ['l x'], 'se': ['s e'], 'dk': ['o y'],
+    'ie': ['e i'], 'pt': ['c s'], 'gr': ['s x'], 'tr': ['t c'],
+}
 
 SCENARIOS = [
     # name, country, fr_prob, swiss_numbers, facilities {key:(en, fr)}, runways, waypoints, places, weight
@@ -153,7 +160,249 @@ SCENARIOS = [
          rwy=['one four', 'three two', 'one six', 'three four', 'two eight'], dest=['london', 'new york', 'berlin', 'vienna', 'geneva'],
          wpt=['amiki', 'gipol', 'rilax', 'deges', 'kloten', 'trasadingen', 'hochwald', 'willisau', 'veltu', 'nestu', 'arbos'],
          ),
+    # ---- Additional French & Francophone airports (FR / CH / BE / LU)
+    dict(name='LFML', country='fr', fr=0.65, swiss=False, w=5,
+         fac={'twr': ('marseille tower', 'marseille tour'), 'gnd': ('marseille ground', 'marseille sol'), 'del': ('marseille delivery', 'marseille prévol'),
+              'app': ('provence approach', 'provence approche'), 'ctl': ('marseille control', 'marseille contrôle')},
+         rwy=['one three left', 'one three right', 'three one left', 'three one right'], dest=['paris', 'algiers', 'tunis', 'ajaccio', 'lyon', 'london'],
+         wpt=['martigues', 'salin', 'avignon', 'calan', 'silon', 'omard', 'berre', 'istres', 'marig', 'pomep', 'lorgu', 'fisto'],
+         ),
+    dict(name='LFBD', country='fr', fr=0.65, swiss=False, w=4,
+         fac={'twr': ('bordeaux tower', 'bordeaux tour'), 'gnd': ('bordeaux ground', 'bordeaux sol'),
+              'app': ('aquitaine approach', 'aquitaine approche'), 'ctl': ('bordeaux control', 'bordeaux contrôle')},
+         rwy=['zero five', 'two three', 'one one', 'two nine'], dest=['paris', 'lyon', 'madrid', 'lisbon', 'casablanca', 'nantes'],
+         wpt=['sauveterre', 'cognac', 'royan', 'mimizan', 'dirax', 'elbox', 'velin', 'lormo', 'bisca', 'cazaux', 'seche', 'lunas'],
+         ),
+    dict(name='LFRS', country='fr', fr=0.65, swiss=False, w=4,
+         fac={'twr': ('nantes tower', 'nantes tour'), 'gnd': ('nantes ground', 'nantes sol'),
+              'app': ('nantes approach', 'nantes approche'), 'ctl': ('brest control', 'brest contrôle')},
+         rwy=['zero three', 'two one'], dest=['paris', 'lyon', 'toulouse', 'marseille', 'london', 'barcelona'],
+         wpt=['angers', 'cholet', 'pornic', 'noirmoutier', 'lucon', 'leron', 'bavet', 'nantes', 'reze', 'desam', 'tilak'],
+         ),
+    dict(name='LFQQ', country='fr', fr=0.65, swiss=False, w=3,
+         fac={'twr': ('lille tower', 'lille tour'), 'gnd': ('lille ground', 'lille sol'),
+              'app': ('lille approach', 'lille approche'), 'ctl': ('paris control', 'paris contrôle')},
+         rwy=['zero eight', 'two six', 'zero one', 'one nine'], dest=['toulouse', 'nice', 'marseille', 'bordeaux', 'geneva'],
+         wpt=['cambrai', 'arras', 'bethune', 'douai', 'beldi', 'korek', 'somen', 'valen', 'roubaix', 'calais'],
+         ),
+    dict(name='LFST', country='fr', fr=0.6, swiss=False, w=3,
+         fac={'twr': ('strasbourg tower', 'strasbourg tour'), 'gnd': ('strasbourg ground', 'strasbourg sol'),
+              'app': ('strasbourg approach', 'strasbourg approche'), 'ctl': ('reims control', 'reims contrôle')},
+         rwy=['zero five', 'two three'], dest=['paris', 'lyon', 'toulouse', 'nice', 'amsterdam', 'madrid'],
+         wpt=['saverne', 'colmar', 'selestat', 'haguenau', 'epinal', 'luxeuil', 'grosb', 'rokan', 'lumen', 'otmin'],
+         ),
+    dict(name='LFMT', country='fr', fr=0.65, swiss=False, w=3,
+         fac={'twr': ('montpellier tower', 'montpellier tour'), 'gnd': ('montpellier ground', 'montpellier sol'),
+              'app': ('montpellier approach', 'montpellier approche'), 'ctl': ('marseille control', 'marseille contrôle')},
+         rwy=['one two left', 'one two right', 'three zero left', 'three zero right'], dest=['paris', 'nantes', 'basel', 'london', 'amsterdam'],
+         wpt=['sete', 'beziers', 'nimes', 'lunel', 'fregu', 'mende', 'alzon', 'carmo', 'palav', 'badet'],
+         ),
+    dict(name='LFRB', country='fr', fr=0.7, swiss=False, w=3,
+         fac={'twr': ('brest tower', 'brest tour'), 'gnd': ('brest ground', 'brest sol'),
+              'app': ('iroise approach', 'iroise approche'), 'ctl': ('brest control', 'brest contrôle')},
+         rwy=['zero seven right', 'two five left', 'zero seven left', 'two five right'], dest=['paris', 'lyon', 'toulouse', 'marseille', 'bordeaux'],
+         wpt=['quimper', 'morlaix', 'landivisiau', 'ouessant', 'lannion', 'rosko', 'armin', 'kerga', 'ploug', 'benod'],
+         ),
+    dict(name='LFRN', country='fr', fr=0.7, swiss=False, w=2.5,
+         fac={'twr': ('rennes tower', 'rennes tour'), 'gnd': ('rennes ground', 'rennes sol'),
+              'app': ('rennes approach', 'rennes approche'), 'ctl': ('brest control', 'brest contrôle')},
+         rwy=['one zero', 'two eight', 'one four', 'three two'], dest=['paris', 'lyon', 'toulouse', 'amsterdam', 'london'],
+         wpt=['dinard', 'laval', 'vannes', 'fougeres', 'redon', 'bains', 'malo', 'guich', 'corme', 'tilon'],
+         ),
+    dict(name='LFKJ', country='fr', fr=0.7, swiss=False, w=3,
+         fac={'twr': ('ajaccio tower', 'ajaccio tour'), 'gnd': ('ajaccio ground', 'ajaccio sol'),
+              'app': ('ajaccio approach', 'ajaccio approche'), 'ctl': ('marseille control', 'marseille contrôle')},
+         rwy=['zero two', 'two zero'], dest=['paris', 'marseille', 'nice', 'lyon', 'toulouse'],
+         wpt=['sanguinaires', 'propriano', 'corte', 'cargese', 'calvi', 'figari', 'lones', 'merlu', 'solen', 'varen'],
+         ),
+    dict(name='LFKB', country='fr', fr=0.7, swiss=False, w=2.5,
+         fac={'twr': ('bastia tower', 'bastia tour'), 'gnd': ('bastia ground', 'bastia sol'),
+              'app': ('bastia approach', 'bastia approche'), 'ctl': ('marseille control', 'marseille contrôle')},
+         rwy=['one six', 'three four'], dest=['paris', 'marseille', 'nice', 'lyon', 'geneva'],
+         wpt=['cap corse', 'calvi', 'aleria', 'poretta', 'elba', 'solen', 'mokor', 'luria', 'basti', 'vence'],
+         ),
+    dict(name='LFPB', country='fr', fr=0.6, swiss=False, w=3,
+         fac={'twr': ('le bourget tower', 'le bourget tour'), 'gnd': ('le bourget ground', 'le bourget sol'), 'del': ('le bourget delivery', 'le bourget prévol'),
+              'app': ('paris approach', 'paris approche'), 'ctl': ('paris control', 'paris contrôle')},
+         rwy=['zero seven', 'two five', 'zero nine', 'two seven', 'zero three', 'two one'], dest=['geneva', 'nice', 'london', 'milan', 'zurich'],
+         wpt=['pontoise', 'meaux', 'creil', 'chantilly', 'senlis', 'lorni', 'mopar', 'okipa', 'vebek', 'buxon'],
+         ),
+    dict(name='LFLB', country='fr', fr=0.65, swiss=False, w=2.5,
+         fac={'twr': ('chambery tower', 'chambéry tour'), 'gnd': ('chambery ground', 'chambéry sol'),
+              'app': ('chambery approach', 'chambéry approche'), 'ctl': ('marseille control', 'marseille contrôle')},
+         rwy=['one eight', 'three six'], dest=['london', 'paris', 'amsterdam', 'rotterdam', 'manchester'],
+         wpt=['annecy', 'grenoble', 'voiron', 'albertville', 'belley', 'bourget', 'romam', 'gex', 'sosal', 'alpin'],
+         ),
+    dict(name='LFOB', country='fr', fr=0.55, swiss=False, w=2.5,
+         fac={'twr': ('beauvais tower', 'beauvais tour'), 'gnd': ('beauvais ground', 'beauvais sol'),
+              'app': ('beauvais approach', 'beauvais approche'), 'ctl': ('paris control', 'paris contrôle')},
+         rwy=['one two', 'three zero'], dest=['dublin', 'milan', 'madrid', 'porto', 'rome', 'warsaw'],
+         wpt=['amiens', 'compiegne', 'rouen', 'gisors', 'abbeville', 'nurmo', 'opale', 'bavox', 'tille', 'meru'],
+         ),
+    dict(name='LFBP', country='fr', fr=0.7, swiss=False, w=2,
+         fac={'twr': ('pau tower', 'pau tour'), 'gnd': ('pau ground', 'pau sol'),
+              'app': ('pyrenees approach', 'pyrénées approche'), 'ctl': ('bordeaux control', 'bordeaux contrôle')},
+         rwy=['one three', 'three one'], dest=['paris', 'lyon', 'marseille', 'marrakech'],
+         wpt=['tarbes', 'biarritz', 'dax', 'oloron', 'lourdes', 'agen', 'gaillac', 'pau', 'soumu', 'orhez'],
+         ),
+    dict(name='LSZB', country='ch', fr=0.45, swiss=True, w=2.5,
+         fac={'twr': ('bern tower', 'berne tour'), 'gnd': ('bern ground', 'berne sol'),
+              'app': ('bern approach', 'berne approche'), 'ctl': ('swiss radar', 'genève radar')},
+         rwy=['one four', 'three two'], dest=['palma', 'london', 'munich', 'geneva', 'zurich'],
+         wpt=['fribourg', 'thun', 'neuchatel', 'biel', 'willisau', 'moteg', 'belp', 'soren', 'grenchen', 'vebit'],
+         ),
+    dict(name='LSZA', country='ch', fr=0.25, swiss=True, w=2,
+         fac={'twr': ('lugano tower', 'lugano tour'), 'gnd': ('lugano ground', 'lugano sol'),
+              'app': ('lugano approach', 'lugano approche'), 'ctl': ('swiss radar', 'genève radar')},
+         rwy=['zero one', 'one nine'], dest=['geneva', 'zurich', 'olbia', 'rome'],
+         wpt=['locarno', 'bellinzona', 'chiasso', 'como', 'saronno', 'canne', 'luga', 'monte ceneri', 'pinto'],
+         ),
+    dict(name='EBBR', country='be', fr=0.35, swiss=False, w=5,
+         fac={'twr': ('brussels tower', 'bruxelles tour'), 'gnd': ('brussels ground', 'bruxelles sol'), 'del': ('brussels delivery', 'bruxelles prévol'),
+              'app': ('brussels approach', 'bruxelles approche'), 'dep': ('brussels departure', 'bruxelles départ'), 'ctl': ('brussels control', 'bruxelles contrôle')},
+         rwy=['zero seven left', 'zero seven right', 'two five left', 'two five right', 'zero one', 'one nine'],
+         dest=['paris', 'london', 'madrid', 'frankfurt', 'rome', 'geneva', 'new york'],
+         wpt=['affligem', 'bruno', 'flora', 'huldenberg', 'nicky', 'spiro', 'civ', 'bulex', 'koksy', 'lerno', 'olno', 'pites'],
+         ),
+    dict(name='EBCI', country='be', fr=0.45, swiss=False, w=3,
+         fac={'twr': ('charleroi tower', 'charleroi tour'), 'gnd': ('charleroi ground', 'charleroi sol'),
+              'app': ('brussels approach', 'bruxelles approche'), 'ctl': ('brussels control', 'bruxelles contrôle')},
+         rwy=['zero six', 'two four'], dest=['milan', 'madrid', 'dublin', 'marseille', 'toulouse', 'warsaw'],
+         wpt=['namur', 'mons', 'nivelles', 'florennes', 'spiro', 'civ', 'gosel', 'bulex', 'roban', 'soign'],
+         ),
+    dict(name='ELLX', country='lu', fr=0.35, swiss=False, w=3.5,
+         fac={'twr': ('luxembourg tower', 'luxembourg tour'), 'gnd': ('luxembourg ground', 'luxembourg sol'), 'del': ('luxembourg delivery', 'luxembourg prévol'),
+              'app': ('luxembourg approach', 'luxembourg approche'), 'ctl': ('brussels control', 'reims contrôle')},
+         rwy=['zero six', 'two four'], dest=['paris', 'london', 'frankfurt', 'munich', 'milan', 'porto', 'geneva'],
+         wpt=['diekirch', 'bettembourg', 'arlon', 'thionville', 'remich', 'lux', 'pites', 'olno', 'ruden', 'bitbu', 'koren'],
+         ),
+    # ---- Major European & UK hubs (English international ATC)
+    dict(name='EGLL', country='uk', fr=0.0, swiss=False, w=6,
+         fac={'twr': ('heathrow tower', ''), 'gnd': ('heathrow ground', ''), 'del': ('heathrow delivery', ''),
+              'app': ('heathrow director', ''), 'dep': ('london control', ''), 'ctl': ('london control', '')},
+         rwy=['zero nine left', 'zero nine right', 'two seven left', 'two seven right'],
+         dest=['new york', 'paris', 'frankfurt', 'dubai', 'dublin', 'amsterdam', 'singapore'],
+         wpt=['bovingdon', 'lambourne', 'biggin', 'ockham', 'detling', 'compton', 'midhurst', 'mayfield', 'wobun', 'brookmans', 'burnham', 'woodley'],
+         ),
+    dict(name='EGKK', country='uk', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('gatwick tower', ''), 'gnd': ('gatwick ground', ''), 'del': ('gatwick delivery', ''),
+              'app': ('gatwick director', ''), 'ctl': ('london control', '')},
+         rwy=['zero eight right', 'two six left'], dest=['barcelona', 'malaga', 'geneva', 'nice', 'dublin', 'orlando'],
+         wpt=['willow', 'timba', 'mayfield', 'midhurst', 'bogna', 'seaford', 'sfd', 'dvr', 'biggin', 'imvif', 'kunal'],
+         ),
+    dict(name='EDDF', country='de', fr=0.0, swiss=False, w=6,
+         fac={'twr': ('frankfurt tower', ''), 'gnd': ('frankfurt ground', ''), 'del': ('frankfurt delivery', ''),
+              'app': ('langen radar', ''), 'dep': ('langen radar', ''), 'ctl': ('rhein radar', '')},
+         rwy=['zero seven left', 'zero seven center', 'zero seven right', 'two five left', 'two five center', 'two five right', 'one eight'],
+         dest=['london', 'paris', 'new york', 'zurich', 'vienna', 'munich', 'tokyo'],
+         wpt=['gedern', 'metro', 'spessart', 'taunus', 'charlie', 'osmax', 'kerax', 'unoko', 'empaq', 'rolis', 'marun', 'tobix', 'bibti'],
+         ),
+    dict(name='EDDM', country='de', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('munich tower', ''), 'gnd': ('munich ground', ''), 'del': ('munich delivery', ''),
+              'app': ('munich radar', ''), 'ctl': ('munich radar', '')},
+         rwy=['zero eight left', 'zero eight right', 'two six left', 'two six right'],
+         dest=['frankfurt', 'london', 'paris', 'rome', 'zurich', 'vienna', 'istanbul'],
+         wpt=['landshut', 'roding', 'napsu', 'betos', 'rokil', 'anket', 'merog', 'tulsi', 'kirun', 'egg', 'wld', 'moosburg'],
+         ),
+    dict(name='EHAM', country='nl', fr=0.0, swiss=False, w=5,
+         fac={'twr': ('schiphol tower', ''), 'gnd': ('schiphol ground', ''), 'del': ('schiphol delivery', ''),
+              'app': ('schiphol approach', ''), 'dep': ('schiphol departure', ''), 'ctl': ('amsterdam radar', '')},
+         rwy=['one eight right', 'three six left', 'one eight center', 'three six center', 'zero six', 'two four', 'zero nine', 'two seven'],
+         dest=['london', 'paris', 'new york', 'madrid', 'barcelona', 'copenhagen', 'zurich'],
+         wpt=['sugol', 'river', 'artip', 'pampus', 'spijkerboor', 'andik', 'bergi', 'arnem', 'leko', 'valko', 'kudek', 'nyker'],
+         ),
+    dict(name='LEMD', country='es', fr=0.0, swiss=False, w=5,
+         fac={'twr': ('madrid tower', ''), 'gnd': ('madrid ground', ''), 'del': ('madrid delivery', ''),
+              'app': ('madrid approach', ''), 'dep': ('madrid departure', ''), 'ctl': ('madrid control', '')},
+         rwy=['one eight left', 'one eight right', 'three six left', 'three six right', 'one four left', 'one four right', 'three two left', 'three two right'],
+         dest=['barcelona', 'paris', 'london', 'lisbon', 'rome', 'bogota', 'buenos aires'],
+         wpt=['somosierra', 'barahona', 'toledo', 'perales', 'rbo', 'pinar', 'tld', 'navas', 'marug', 'bardi', 'nanos', 'zamor', 'terto'],
+         ),
+    dict(name='LEBL', country='es', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('barcelona tower', ''), 'gnd': ('barcelona ground', ''), 'del': ('barcelona delivery', ''),
+              'app': ('barcelona approach', ''), 'ctl': ('barcelona control', '')},
+         rwy=['zero six left', 'zero six right', 'two four left', 'two four right', 'zero two', 'two zero'],
+         dest=['madrid', 'paris', 'london', 'milan', 'palma', 'amsterdam', 'lisbon'],
+         wpt=['sabadell', 'calella', 'reus', 'vilanova', 'matar', 'bisba', 'pumax', 'dalin', 'lotee', 'nepix', 'vibok', 'graus'],
+         ),
+    dict(name='LIRF', country='it', fr=0.0, swiss=False, w=4.5,
+         fac={'twr': ('roma tower', ''), 'gnd': ('roma ground', ''), 'del': ('roma delivery', ''),
+              'app': ('roma approach', ''), 'ctl': ('roma radar', '')},
+         rwy=['one six left', 'one six right', 'three four left', 'three four right', 'zero seven', 'two five'],
+         dest=['milan', 'paris', 'london', 'madrid', 'athens', 'new york', 'catania'],
+         wpt=['ostia', 'campagnano', 'bolsena', 'latina', 'civitavecchia', 'rieti', 'taq', 'gilox', 'elban', 'xibil', 'mokal', 'valma'],
+         ),
+    dict(name='LIMC', country='it', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('malpensa tower', ''), 'gnd': ('malpensa ground', ''), 'del': ('malpensa delivery', ''),
+              'app': ('milano approach', ''), 'ctl': ('milano radar', '')},
+         rwy=['one seven left', 'one seven right', 'three five left', 'three five right'],
+         dest=['paris', 'london', 'madrid', 'frankfurt', 'dubai', 'new york', 'rome'],
+         wpt=['saronno', 'novara', 'voghera', 'biella', 'codogno', 'farbo', 'nedar', 'lulex', 'dixor', 'top', 'malpe', 'oskor'],
+         ),
+    dict(name='LOWW', country='at', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('wien tower', ''), 'gnd': ('wien ground', ''), 'del': ('wien delivery', ''),
+              'app': ('wien radar', ''), 'ctl': ('wien radar', '')},
+         rwy=['one one', 'two nine', 'one six', 'three four'],
+         dest=['frankfurt', 'zurich', 'london', 'paris', 'istanbul', 'athens', 'warsaw'],
+         wpt=['stockerau', 'fischamend', 'sollenau', 'balad', 'mabes', 'nerdu', 'pesat', 'venen', 'wagram', 'mikovi', 'sitni', 'arnik'],
+         ),
+    dict(name='LPPT', country='pt', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('lisboa tower', ''), 'gnd': ('lisboa ground', ''), 'del': ('lisboa delivery', ''),
+              'app': ('lisboa approach', ''), 'ctl': ('lisboa control', '')},
+         rwy=['zero two', 'two zero'], dest=['madrid', 'paris', 'london', 'porto', 'funchal', 'sao paulo'],
+         wpt=['fatima', 'cascais', 'espichel', 'setubal', 'santarem', 'bavox', 'ganso', 'inbob', 'manik', 'narta', 'troia', 'xeres'],
+         ),
+    dict(name='EPWA', country='pl', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('warsaw tower', ''), 'gnd': ('warsaw ground', ''), 'del': ('warsaw delivery', ''),
+              'app': ('warsaw approach', ''), 'ctl': ('warsaw radar', '')},
+         rwy=['one one', 'two nine', 'one five', 'three three'],
+         dest=['london', 'frankfurt', 'paris', 'amsterdam', 'vienna', 'krakow', 'chicago'],
+         wpt=['linin', 'modlin', 'radom', 'siedlce', 'bimus', 'agava', 'epok', 'keles', 'logda', 'sorix', 'war', 'xolba'],
+         ),
+    dict(name='EKCH', country='dk', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('kastrup tower', ''), 'gnd': ('kastrup ground', ''), 'del': ('kastrup delivery', ''),
+              'app': ('copenhagen approach', ''), 'ctl': ('copenhagen control', '')},
+         rwy=['zero four left', 'zero four right', 'two two left', 'two two right', 'one two', 'three zero'],
+         dest=['stockholm', 'oslo', 'london', 'amsterdam', 'frankfurt', 'paris'],
+         wpt=['kas', 'mon', 'tidlo', 'ernov', 'sival', 'bavta', 'roski', 'codan', 'elkim', 'nerpa', 'vebor'],
+         ),
+    dict(name='ESSA', country='se', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('arlanda tower', ''), 'gnd': ('arlanda ground', ''), 'del': ('arlanda delivery', ''),
+              'app': ('stockholm control', ''), 'ctl': ('sweden control', '')},
+         rwy=['zero one left', 'zero one right', 'one nine left', 'one nine right', 'zero eight', 'two six'],
+         dest=['copenhagen', 'oslo', 'helsinki', 'london', 'frankfurt', 'paris'],
+         wpt=['tebby', 'eltek', 'hammar', 'nilug', 'xilam', 'arlan', 'dunker', 'resna', 'nosli', 'valla', 'pento'],
+         ),
+    dict(name='EIDW', country='ie', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('dublin tower', ''), 'gnd': ('dublin ground', ''), 'del': ('dublin delivery', ''),
+              'app': ('dublin approach', ''), 'ctl': ('dublin control', '')},
+         rwy=['one zero right', 'two eight left', 'one zero left', 'two eight right', 'one six', 'three four'],
+         dest=['london', 'paris', 'amsterdam', 'madrid', 'new york', 'manchester'],
+         wpt=['swords', 'baldonnel', 'liptos', 'bambo', 'bagso', 'vatry', 'sutto', 'osgar', 'nimat', 'kineg', 'rolex'],
+         ),
+    dict(name='LGAV', country='gr', fr=0.0, swiss=False, w=3,
+         fac={'twr': ('athens tower', ''), 'gnd': ('athens ground', ''), 'del': ('athens delivery', ''),
+              'app': ('athens approach', ''), 'ctl': ('athens control', '')},
+         rwy=['zero three left', 'zero three right', 'two one left', 'two one right'],
+         dest=['thessaloniki', 'rome', 'london', 'paris', 'frankfurt', 'istanbul', 'larnaca'],
+         wpt=['korinthos', 'kea', 'sounio', 'mil', 'varim', 'alimo', 'dider', 'kepid', 'nemes', 'skiro', 'tinos'],
+         ),
+    dict(name='LTFM', country='tr', fr=0.0, swiss=False, w=3.5,
+         fac={'twr': ('istanbul tower', ''), 'gnd': ('istanbul ground', ''), 'del': ('istanbul delivery', ''),
+              'app': ('yesilkoy approach', ''), 'ctl': ('istanbul control', '')},
+         rwy=['one six left', 'one six right', 'three four left', 'three four right', 'one seven left', 'three five right', 'one eight', 'three six'],
+         dest=['london', 'paris', 'frankfurt', 'dubai', 'ankara', 'izmir', 'athens'],
+         wpt=['tekirdag', 'yalova', 'biga', 'ekol', 'dramo', 'inbet', 'kudit', 'makol', 'oskan', 'rilex', 'tugba'],
+         ),
 ]
+
+def sample_wpt(sc, r, p_synth=0.18):
+    """Return an authentic airport waypoint or (with prob p_synth) a pronounceable 5-letter ICAO fix."""
+    if r.random() < p_synth:
+        C, V = 'bdfgklmnprstvxz', 'aeiou'
+        return r.choice(C) + r.choice(V) + r.choice(C) + r.choice(V) + r.choice('lnrsxkpt')
+    return r.choice(sc['wpt']).lower()
+
 
 GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'fr': [('bonjour', 'fr', 'bonjour'), ('bonsoir', 'fr', 'bonsoir'), ('salut', 'fr', 'salut')],
@@ -163,7 +412,17 @@ GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'cz_bye': [('ahoj', 'cs', 'ahoj'), ('diky', 'cs', 'díky'), ('na shledanou', 'cs', 'na shledanou'), ('hezky vecer', 'cs', 'hezký večer')],
     'ch_de': [('gruezi', 'de', 'grüezi'), ('gruezi mitenand', 'de', 'grüezi mitenand'), ('hoi', 'de', 'hoi')],
     'ch_de_bye': [('adieu', 'de', 'adieu'), ('merci vielmal', 'de', 'merci vielmal'), ('tschuess', 'de', 'tschüss'), ('ciao', 'it', 'ciao')],
+    'de': [('guten tag', 'de', 'guten tag'), ('hallo', 'de', 'hallo'), ('servus', 'de', 'servus')],
+    'de_bye': [('tschuess', 'de', 'tschüss'), ('danke', 'de', 'danke'), ('auf wiedersehen', 'de', 'auf wiedersehen'), ('servus', 'de', 'servus')],
+    'es': [('hola', 'es', 'hola'), ('buenos dias', 'es', 'buenos días'), ('buenas tardes', 'es', 'buenas tardes')],
+    'es_bye': [('gracias', 'es', 'gracias'), ('hasta luego', 'es', 'hasta luego'), ('adios', 'es', 'adiós')],
+    'it': [('buongiorno', 'it', 'buongiorno'), ('buonasera', 'it', 'buonasera'), ('ciao', 'it', 'ciao')],
+    'it_bye': [('grazie', 'it', 'grazie'), ('ciao', 'it', 'ciao'), ('arrivederci', 'it', 'arrivederci')],
+    'en': [('good morning', 'en', 'good morning'), ('good day', 'en', 'good day'), ('hello', 'en', 'hello')],
+    'en_bye': [('good day', 'en', 'good day'), ('thank you', 'en', 'thank you'), ('bye bye', 'en', 'bye bye'), ('see you', 'en', 'see you')],
 }
+_LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'ch_de': 'ch_de',
+              'de': 'de', 'at': 'de', 'es': 'es', 'it': 'it'}
 
 
 class Utt:
@@ -272,7 +531,7 @@ class Gen:
             if lang_pref == 'fr':
                 pref = r.choice(['f'] * 6 + ['h b'] * (3 if sc['country'] == 'ch' else 1))
             else:
-                ctry = {'cz': 'cz', 'ch': 'ch', 'ch_de': 'ch', 'fr': 'fr'}.get(sc['country'], 'fr')
+                ctry = sc['country'] if sc['country'] in REG_PREFIX else ('ch' if sc['country'] == 'ch_de' else 'fr')
                 pref = r.choice(REG_PREFIX[ctry] * 4 + sum(REG_PREFIX.values(), []))
             p = pref.replace(' ', '')
             body = ''.join(r.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(5 - len(p)))
@@ -424,12 +683,7 @@ class Gen:
         return [('runway', 'en', 'runway'), (rw, 'en', rw)]
 
     def wpt(self, sc):
-        r = self.r
-        if r.random() < 0.15:  # synthetic but pronounceable 5-letter waypoint
-            C, V = 'bdfgklmnprstvxz', 'aeiou'
-            name = r.choice(C) + r.choice(V) + r.choice(C) + r.choice(V) + r.choice('lnrsxkpt')
-            return name
-        return r.choice(sc['wpt'])
+        return sample_wpt(sc, self.r, p_synth=0.18)
 
     def facility(self, sc, key, lang):
         fac = sc['fac'].get(key) or sc['fac'].get('twr')
@@ -451,7 +705,7 @@ class Gen:
         u = Utt(lang)
         kind = self._compose(u, sc, cs, lang, role, swiss)
         # code switching / greetings / closings
-        loc = {'fr': 'fr', 'ch': 'fr', 'cz': 'cz', 'ch_de': 'ch_de'}[sc['country']]
+        loc = _LOC_GREET.get(sc['country'], 'en')
         txt_tokens = u.toks
         if lang == 'en' and r.random() < (0.10 if loc == 'fr' else 0.16):
             g = r.choice(GREET[loc + '_bye'])
@@ -467,7 +721,7 @@ class Gen:
     def _compose(self, u, sc, cs, lang, role, swiss):
         r = self.r
         fr = lang == 'fr'
-        loc = {'fr': 'fr', 'ch': 'fr', 'cz': 'cz', 'ch_de': 'ch_de'}[sc['country']]
+        loc = _LOC_GREET.get(sc['country'], 'en')
         opts = ['climb', 'descend', 'heading', 'direct', 'contact', 'land', 'takeoff', 'lineup', 'taxi', 'squawk',
                 'approach', 'speed', 'initial', 'clearance', 'traffic', 'short', 'misc']
         if role == 'atco':
@@ -717,7 +971,15 @@ class Gen:
             u.w(r.choice(['start up approved', 'push back approved facing south', 'push back approved facing north', 'push and start approved']))
             if r.random() < 0.5: u.brk().extend(self.qnh('en', swiss))
         else:
-            u.w('climb').extend(self.fl('en', swiss)[0]).w('correction').extend(self.fl('en', swiss)[0])
+            mode = r.choice(['corr', 'corr', 'blocked', 'pan', 'fuel'])
+            if mode == 'corr':
+                u.w('climb').extend(self.fl('en', swiss)[0]).w('correction').extend(self.fl('en', swiss)[0])
+            elif mode == 'blocked':
+                u.w(r.choice(['blocked say again', 'two stations transmitting say again', 'station calling say again callsign']))
+            elif mode == 'pan':
+                u.w(r.choice(['pan pan pan pan requesting priority approach', 'roger pan pan cleared direct final']))
+            else:
+                u.w(r.choice(['minimum fuel requesting direct approach', 'roger minimum fuel no delay expected']))
 
     def _instruction(self, u, kind, sc, lang, swiss, readback):
         r = self.r

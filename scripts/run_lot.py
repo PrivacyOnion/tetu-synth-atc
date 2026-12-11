@@ -1,9 +1,9 @@
-"""v5.1 test lot: French from fr_gen v5.1 + Chatterbox (voice prompts picked for radio-like delivery), clean-voice
+"""Bilingual test lot runner: French from fr_gen + Chatterbox (voice prompts picked for radio-like delivery), clean-voice
 post-processing (fr_post: trim with margins, breaths and long gaps replaced by short pauses, atempo to a syllable-rate
-target), a phoneme-level quality gate with up to 3 attempts, then the radio4 channel. English: the approved v4.8
+target), a phoneme-level quality gate with up to 3 attempts, then the radio4 channel. English: the approved baseline
 voices, re-rendered through the current radio4 channel.
 
-usage: iter_fr51.py voices|repost|final TAG EN_SRC_TAG N_FR RECIPE_JSON
+usage: run_lot.py voices|repost|final TAG EN_SRC_TAG N_FR RECIPE_JSON
 RECIPE_JSON: {"exag": [lo, hi], "cfg": [lo, hi], "temp": 0.7, "fast": 1.2, "p_fast": 0.3, "cfg_fast": [lo, hi],
               "p_female": 0.35, "per_max": 0.15}
 voices: French items, Chatterbox attempts, gate (writes items.json and cand/) ; repost: redo the clean post-processing

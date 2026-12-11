@@ -66,14 +66,17 @@ else:
         real.append(judge(y, txt))
     P.write_json(cache, real)
 
-cfg = dict(R4.STYLES[STYLE])
-cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items() if not k.startswith('_')})
-R4.STYLES['_d'] = cfg
-for k, v in OV.items():                       # '_jet': [lo, hi] -> aircraft noise SNR
-    if k.startswith('_') and k[1:] in R4.AIRCRAFT:
-        R4.AIRCRAFT[k[1:]]['snr'] = tuple(v)
-ch = R4.Channel(style='_d')
-ch.style = STYLE
+if STYLE == 'wild':
+    ch = R4.Channel(style='wild')
+else:
+    cfg = dict(R4.STYLES[STYLE])
+    cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items() if not k.startswith('_')})
+    R4.STYLES['_d'] = cfg
+    for k, v in OV.items():                       # '_jet': [lo, hi] -> aircraft noise SNR
+        if k.startswith('_') and k[1:] in R4.AIRCRAFT:
+            R4.AIRCRAFT[k[1:]]['snr'] = tuple(v)
+    ch = R4.Channel(style='_d')
+    ch.style = STYLE
 enbank = P.iter_dir('enbank')
 bank = P.read_json(os.path.join(enbank, 'meta.json'))
 syn = []

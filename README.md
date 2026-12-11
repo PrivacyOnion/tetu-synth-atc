@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Version-v1.1.0-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.2.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
@@ -28,8 +28,8 @@ flowchart LR
 ### Core Components
 
 1. **Deterministic Bilingual Phraseology (`tsa/atc_text.py`, `tsa/fr_gen.py`)**
-   - Grounded in **11 real European airports** (`LFPG`, `LFPO`, `LFLL`, `LFMN`, `LFSB`, `LFBO`, `LSGG`, `LSGS`, `LKPR`, `LKTB`, `LSZH`) with authentic runways, waypoints, ATC units, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
-   - **60 weighted airlines**, General Aviation registrations with realistic abbreviation (`F-GABC → F-BC`), helicopters, and realistic callsign placement (controller first, pilot readback last).
+   - Grounded in **38 real European & Francophone airports** (24 French-capable across France, Switzerland, Belgium, Luxembourg + 14 major UK/European hubs) with authentic runways, **400+ real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
+   - **74 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
    - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 66 French pronunciation respellings (`TTS_RESPELL`).
    - Automated domain audit (`scripts/audit_text_fr.py`) validating 10 invariants across 3,000 generated utterances.
@@ -63,7 +63,7 @@ TSA strictly separates the **normalized ASR target transcript** from the **TTS p
 | **EN** | ATCO (`LSGG`) | `volotea one eight nine golf taxi holding point alfa two runway zero four via yankee turn right direct xiril` | `volotea one eight nine golf, taxi holding point alpha two runway zero four via yankee, turn right direct xiril` |
 | **FR** | ATCO (`LSGS`) | `swiss soixante quinze montez niveau deux cent vingt` | `Souisse soixante quinze, montez niveau deux cent vingt.` |
 
-Example metadata sidecar entry (produced by `scripts/iter_fr51.py` / `radio4.py`):
+Example metadata sidecar entry (produced by `scripts/run_lot.py` / `radio4.py`):
 
 ```json
 {
@@ -96,7 +96,7 @@ Example metadata sidecar entry (produced by `scripts/iter_fr51.py` / `radio4.py`
 
 ---
 
-## Objective Calibration Results (`v1.1.0`)
+## Objective Calibration Results (`v1.2.0`)
 
 Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. The objective is **not** to minimize WER or maximize MOS, but to **match the real acoustic difficulty distribution** (including the hardest 10–25% of transmissions), while reserving ~20% of training audio for the `wild` domain-generalization profile.
 
@@ -134,7 +134,8 @@ tetu-synth-atc/
 │   ├── tstretch.py           # ffmpeg atempo / Rubber Band wrapper
 │   └── noise_shape.py        # Inter-word noise spectral shape analysis
 ├── scripts/                  # CLI workflows (generation, calibration, audit)
-│   ├── iter_fr51.py          # 3-phase v5.x lot runner (voices / repost / final)
+│   ├── run_lot.py            # 3-phase bilingual test lot runner (voices / repost / final)
+│   ├── generate_dataset.py   # Production bilingual CLI (speaker-disjoint train/val, Parquet)
 │   ├── cb_batch.py           # Resumable Chatterbox Multilingual batch runner
 │   ├── difficulty.py         # Neutral listener + DNSMOS calibration
 │   ├── ltas_check.py         # 200 Hz LTAS real vs synthetic comparison
@@ -168,8 +169,8 @@ tetu-synth-atc/
 | Metadata & LTAS refs | `data/speakers.json`, `data/vox_refs2.csv`, `data/ref/` | Phraseology, screening, smoke tests | **Bundled in repo** |
 | Piper/VITS ONNX voices | 56 `sherpa-onnx` models + `rhasspy/piper-voices` (`fr_FR-mls-medium`) | English TTS (`gen4.py`, `gen_en_bank.py`) | Auto-downloaded via `scripts/get_models.py` |
 | Neutral listener ASR (EN) | `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-atcosim` | `scripts/difficulty.py` | Hugging Face cache (pre-download before offline mode) |
-| Screening ASR (EN) | `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-uwb-atcc-and-atcosim` | `scripts/gen_en_bank.py`, `scripts/iter_fr51.py` | Hugging Face cache |
-| Quality-gate ASR (FR) | `bofenghuang/asr-wav2vec2-ctc-french` | `tsa/fr_quality.py`, `scripts/iter_fr51.py` | Hugging Face cache |
+| Screening ASR (EN) | `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-uwb-atcc-and-atcosim` | `scripts/gen_en_bank.py`, `scripts/run_lot.py` | Hugging Face cache |
+| Quality-gate ASR (FR) | `bofenghuang/asr-wav2vec2-ctc-french` | `tsa/fr_quality.py`, `scripts/run_lot.py` | Hugging Face cache |
 | Chatterbox Multilingual | `chatterbox-tts` (`ResembleAI/chatterbox`) | French TTS (`scripts/cb_batch.py`) | Dedicated venv (`./venv_cb`) |
 | VoxPopuli FR (CC0) | `./dl_vox/fr_test0.parquet` → `./vox_refs2/*.wav` | French voice prompts (`scripts/select_refs.py`) | User-supplied CC0 dataset |
 | Held-out eval clips | `./evaldata/atco2.parquet`, `./evaldata/uwb_test.parquet` | `ltas_check.py`, `difficulty.py` (**measurement only**) | User-supplied (strictly excluded from training/cloning) |
@@ -181,7 +182,7 @@ tetu-synth-atc/
 ### 1. System Prerequisites & Installation
 
 - **OS**: Linux, macOS, and Windows supported (`scripts/get_models.py` uses pure Python `urllib` + `tarfile`, and `TSA_CB_PYTHON` auto-detects `venv_cb/Scripts/python.exe` on Windows vs `venv_cb/bin/python` on POSIX).
-- **Tools**: Python 3.10+ and `ffmpeg` on `PATH` (compiled with **`librubberband`** if using `fast != 1.0` prompt stretching in `iter_fr51.py`).
+- **Tools**: Python 3.10+ and `ffmpeg` on `PATH` (compiled with **`librubberband`** if using `fast != 1.0` prompt stretching in `run_lot.py`).
 
 ```bash
 git clone https://github.com/PrivacyOnion/tetu-synth-atc.git
@@ -250,7 +251,7 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/ltas_check.py uwb
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/difficulty.py uwb '' 2
 ```
 
-### 5. Generate a Bilingual Test Lot (`v5.x`)
+### 6. Generate a Bilingual Test Lot (`scripts/run_lot.py`)
 
 > **Prerequisites**: extract the 8-second French prompts once via `python3 scripts/select_refs.py vox_refs2` (using `$TSA_VOX_PARQUET`), and ensure the frozen English reference lot (`iter/v4.8`, or another `EN_TAG`) is available if running Phase 3 (`final`).
 
@@ -258,13 +259,13 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/difficulty.py uwb '' 2
 RECIPE='{"exag":[0.3,0.4],"cfg":[0.45,0.55],"temp":0.7,"fast":1.2,"p_fast":0.3,"cfg_fast":[0.55,0.65],"p_female":0.35,"per_max":0.15}'
 
 # Phase 1: Synthesize French candidates (Chatterbox) + PER quality gate (<= 3 tries)
-python3 scripts/iter_fr51.py voices v5.2 v4.8 26 "$RECIPE"
+python3 scripts/run_lot.py voices lot1 v4.8 26 "$RECIPE"
 
 # Phase 2 (optional): Re-run post-processing without re-running TTS
-python3 scripts/iter_fr51.py repost v5.2 v4.8 26 "$RECIPE"
+python3 scripts/run_lot.py repost lot1 v4.8 26 "$RECIPE"
 
 # Phase 3: Apply radio4 VHF channel to FR + EN voices and write report.json
-python3 scripts/iter_fr51.py final v5.2 v4.8 26 "$RECIPE"
+python3 scripts/run_lot.py final lot1 v4.8 26 "$RECIPE"
 ```
 
 ---
@@ -300,10 +301,18 @@ All paths default relative to the repository root and can be overridden via `TSA
 
 ## Known Limitations & Roadmap
 
-- **DNSMOS SIG tail on UWB**: synthetic p10 speech distortion remains slightly cleaner than real UWB recordings (`2.8` vs `1.9`) even though neutral-listener WER matches.
-- **French speaker diversity**: currently 54 screened VoxPopuli FR prompts from the `test` split; planned expansion to the `train` split via `scripts/select_refs.py`.
-- **French intelligibility scoring**: general-domain French ASR does not know ATC callsigns — track phoneme error rate (`per()`) rather than raw WER, and enforce strict rejection (`PER > 0.15`) during large-scale generation.
-- **UWB `bad` parameter re-verification**: re-run `scripts/difficulty.py uwb '' 2` to confirm the `0.25 → 0.20` tail adjustment.
+### Completed (`v1.0.0 → v1.2.0`)
+- [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
+- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 21-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits, resumable JSONL manifests, and Parquet export.
+- [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
+- [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 38 real airports (24 francophone + 14 European/UK hubs), 400+ real waypoints + procedural 5-letter fixes in both EN and FR, 74 airlines, multi-shard `select_refs.py`, and renamed `scripts/run_lot.py`.
+
+### Current Limitations & Next Steps
+- **UWB `bad=0.20` & p10 DNSMOS SIG tail (`2.8` synth vs `1.9` real)**: a calibration job is running on Kaggle CPU (`difficulty.py` + UWB overdrive/narrowband sweep + `wild` benchmark) to quantitatively close the UWB worst-10% speech-distortion gap while preserving neutral-listener WER and LTAS alignment.
+- **French speaker diversity (54 → 200+ speakers)**: multi-shard VoxPopuli FR `train` screening is implemented in `scripts/select_refs.py` and queued in the calibration run; integrating the expanded `vox_refs2.csv` will reduce speaker overfitting on large-scale French ASR training.
+- **French intelligibility metric**: general-domain French ASR does not know ATC callsigns — continue tracking phoneme error rate (`per()`) rather than raw WER and enforce strict rejection (`PER > 0.15`) during production generation.
+- **GitHub Actions CI activation**: copy `scripts/ci_workflow.yml` to `.github/workflows/ci.yml` after granting `workflow` OAuth scope (`gh auth refresh -s workflow`).
+- **French L2 accents in Chatterbox**: currently L2 phonological transfer runs on Piper ONNX (21 EN / 4 FR profiles); extending multi-accent French delivery to neural prompt-based TTS remains future work.
 
 ---
 

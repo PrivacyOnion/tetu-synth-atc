@@ -302,7 +302,7 @@ class FrGen:
         fl = r.choice([45, 55, 65, 75, 85, 95, 105, 115, 60, 70, 80, 90, 100]) if ga else r.randrange(70, 400, 10)
         fl_dn = fl if ga else r.randrange(60, 300, 10)      # descents end lower than cruise levels
         rw = rwy_code(sc, r)
-        wpt = r.choice(sc['wpt'])
+        wpt = T.sample_wpt(sc, r, p_synth=0.18)
         A = lambda: N.altitude(r.choice([2000, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000]))
         q = r.randint(990, 1032)
 
@@ -310,7 +310,7 @@ class FrGen:
             if role == 'atco':
                 m.add(c, r.choice(['montez', 'montez', 'poursuivez la montée']) + ' ' + N.level(fl))
                 if r.random() < 0.25:
-                    m.add(r.choice([f'soyez stable avant {r.choice(sc["wpt"])}', 'expédiez la montée', 'vitesse libre']))
+                    m.add(r.choice([f'soyez stable avant {T.sample_wpt(sc, r, p_synth=0.18)}', 'expédiez la montée', 'vitesse libre']))
             else:
                 m.add(r.choice(['je monte', 'on monte', 'montons', 'je monte et maintiens']) + ' ' + N.level(fl), c)
         elif kind == 'descend':

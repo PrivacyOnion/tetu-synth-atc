@@ -20,9 +20,9 @@
 
 ## Architecture Map
 1. **Phraseology**
-   - `tsa/atc_text.py`: English ICAO grammar, callsigns, 11 airport scenarios, per-segment code-switching (`Utt.segments()`).
-   - `tsa/fr_gen.py`: French ATC v5 (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 66-entry `TTS_RESPELL`).
-   - `scripts/audit_text_fr.py`: automated 10-invariant check on 3,000 French utterances.
+   - `tsa/atc_text.py`: English ICAO grammar, callsigns, 38 real European/francophone airport scenarios (400+ waypoints + procedural 5-letter fixes), 74 airlines, per-segment code-switching (`Utt.segments()`), and special-case exchanges.
+   - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 66-entry `TTS_RESPELL`, `<= 2` TTS commas, 24 francophone airports, procedural 5-letter fixes, special cases).
+   - `scripts/audit_text_fr.py`: automated 10-invariant check (`--strict` exits 1 on violations).
 2. **Voices & Phonological Transfer**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).
    - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 54 screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`).
@@ -35,9 +35,9 @@
 4. **Calibration & Lots**
    - `scripts/difficulty.py STYLE [json_overrides] [draws]`: neutral listener (`wav2vec2` fine-tuned on ATCOSIM only) + DNSMOS on 140-voice English bank.
    - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
-   - `scripts/iter_fr51.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
+   - `scripts/run_lot.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v1.1.0`)
+## Current State (`v1.2.0`)
 - **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
 - **LTAS alignment**: mean spectral error reduced from `2.7 → 1.2 dB` (ATCO2) and `3.0 → 0.9 dB` (UWB) via `voice_eq`.
 - **Neutral listener calibration (2 draws/voice)**:
@@ -50,6 +50,7 @@
   ```
 
 ## Known Limits & Next Steps
-- **DNSMOS SIG tail in UWB**: synthetic p10 remains cleaner than real (`2.8` vs `1.9`) even though neutral-listener WER matches.
-- **French voice pool**: currently 54 VoxPopuli FR speakers (test split); expand via VoxPopuli FR `train` split + `scripts/select_refs.py`.
+- **DNSMOS SIG tail in UWB**: synthetic p10 remains cleaner than real (`2.8` vs `1.9`); Kaggle CPU calibration sweep (`filigrane/tsa-v12-calibration`) running to re-verify `bad=0.20`, benchmark `wild`, and tune worst-10% UWB distortion.
+- **French voice pool**: multi-shard `scripts/select_refs.py` ready; VoxPopuli FR `train` expansion running on Kaggle CPU to scale from 54 to 200+ unique radio-like speakers.
 - **French intelligibility metric**: general French ASR does not know ATC callsigns — track `per()` (phoneme error rate), not raw WER, and enforce strict rejection (`PER > 0.15`) during full-scale generation.
+- **CI workflow**: `scripts/ci_workflow.yml` ready to move to `.github/workflows/ci.yml` once `gh auth refresh -s workflow` is authorized.
