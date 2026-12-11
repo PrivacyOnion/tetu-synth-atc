@@ -8,7 +8,10 @@ sample(seed) -> dict(text=<transcript: lowercase words, no punctuation>, tts=<wr
 with punctuation and pronunciation respellings>, lang='fr', role, kind, scenario, callsign, ...)
 """
 import random, re
-import atc_text as T
+try:
+    from . import atc_text as T
+except ImportError:
+    import atc_text as T
 
 # ----------------------------------------------------------------------------------------------- numbers
 UNITS = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze',
@@ -288,8 +291,8 @@ class FrGen:
         role = 'atco' if r.random() < 0.5 else 'pilot'
         kind = r.choices(
             ['climb', 'descend', 'heading', 'direct', 'speed', 'contact', 'squawk', 'taxi', 'lineup', 'takeoff', 'land',
-             'approach', 'traffic', 'goaround', 'vacate', 'initial', 'startup', 'hold', 'misc'],
-            weights=[9, 10, 7, 6, 5, 9, 4, 6, 4, 6, 7, 5, 3, 1.5, 2, 6, 2, 1.5, 6])[0]
+             'approach', 'traffic', 'goaround', 'vacate', 'initial', 'startup', 'hold', 'special', 'misc'],
+            weights=[9, 10, 7, 6, 5, 9, 4, 6, 4, 6, 7, 5, 3, 1.5, 2, 6, 2, 1.5, 2.5, 5.5])[0]
         m = Msg()
         fac = lambda key: (sc['fac'].get(key) or sc['fac']['twr'])[1]
         c = cs['later']
@@ -470,6 +473,27 @@ class FrGen:
                 m.add(c, f'attendez à {wpt}', r.choice([f'prévoyez {N.n(r.choice([5, 10, 15, 20]))} minutes d\'attente', 'circuit d\'attente publié', '']))
             else:
                 m.add(f'on attend à {wpt}', c)
+        elif kind == 'special':  # realistic edge cases: self-corrections, blocked calls, priority/urgency
+            if role == 'atco':
+                fl_alt = r.choice([60, 80, 100, 120]) if ga else r.randrange(90, 360, 10)
+                h_a, h_b = r.randrange(10, 361, 10), r.randrange(10, 361, 10)
+                m.add(c, r.choice([
+                    f'montez {N.level(fl)} correction {N.level(fl_alt)}',
+                    f'tournez à droite {N.heading(h_a)} correction {N.heading(h_b)}',
+                    'station appelante répétez votre indicatif',
+                    'deux stations en même temps répétez',
+                    f'reçu pan pan priorité approche {N.runway(rw)}',
+                    'reçu minimum carburant pas de retard prévu',
+                ]))
+            else:
+                fl_alt = r.choice([50, 70, 90, 110]) if ga else r.randrange(80, 340, 10)
+                m.add(r.choice([
+                    f'je monte {N.level(fl)} correction {N.level(fl_alt)}',
+                    'répétez votre dernier message',
+                    'pan pan pan pan problème technique demandons retour terrain',
+                    'minimum carburant demandons approche directe',
+                    'demande priorité approche',
+                ]), c)
         else:  # misc short exchanges
             if role == 'atco':
                 m.add(c, r.choice(['confirmez niveau', 'rappelez prêt', 'répétez', 'restez à l\'écoute', 'attendez', 'reçu',

@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Calibration-v5.2--dev-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.1.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
@@ -20,7 +20,7 @@
 flowchart LR
     A["1. Phraseology\natc_text.py / fr_gen.py"] --> B["2. Accents & TTS\nEN: Piper ONNX (21 L2)\nFR: Chatterbox 24 kHz"]
     B --> C["3. FR Cleanup & Gate\nfr_post.py / fr_quality.py\nPER <= 15% (<= 3 tries)"]
-    C --> D["4. VHF AM Channel\nradio4.py\nATCO2 16k / UWB 8k G.711"]
+    C --> D["4. VHF AM Channel\nradio4.py\nATCO2 16k / UWB 8k / Wild OOD"]
     D --> E["5. Calibration\ndifficulty.py / ltas_check.py\nNeutral ASR · LTAS · DNSMOS"]
     E -. Closed-loop tuning .-> D
 ```
@@ -50,7 +50,7 @@ flowchart LR
    - **PTT-gated talker scene**: cockpit acoustics (jet 55%, piston 22%, turboprop 15%, helicopter 8% with 14–24 Hz rotor modulation) or control-room ambience, plus 20% late key-up (`30–150 ms`).
    - **Mic & TX processor**: boom mic EQ, LTAS-calibrated RBJ `voice_eq`, feed-forward two-time-constant **ALC** (voice + background pumping), asymmetric `tanh` soft clipping + hard clipping, 300–3400 Hz audio filtering.
    - **AM link & propagation**: carrier envelope `car * max(1 + m * x, 0)`, key-up/down ramps, carrier shift, slow + deep fading (`8–20 dB`), complex additive RF noise (CNR).
-   - **Receiver & recorder**: wideband SDR (**ATCO2**, 16 kHz peak-normalized, 50 Hz mains hum) or narrow IF (**UWB-ATCC**, squelch, 511-tap Kaiser FIR decimation to 8 kHz + **G.711 A-law** `A = 87.6` resampled cleanly back to 16 kHz).
+   - **Receiver & recorder**: wideband SDR (**ATCO2**, 16 kHz peak-normalized, 50 Hz mains hum), narrow IF (**UWB-ATCC**, squelch, 511-tap Kaiser FIR decimation to 8 kHz + **G.711 A-law** `A = 87.6` resampled cleanly back to 16 kHz), plus a **`wild` domain-generalization style** (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, and `clean_digital` ED-137) so trained ASR models generalize beyond ATCO2 and UWB.
 
 ---
 
@@ -96,9 +96,9 @@ Example metadata sidecar entry (produced by `scripts/iter_fr51.py` / `radio4.py`
 
 ---
 
-## Objective Calibration Results (`v5.2-dev`)
+## Objective Calibration Results (`v1.1.0`)
 
-Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. The objective is **not** to minimize WER or maximize MOS, but to **match the real acoustic difficulty distribution** (including the hardest 10–25% of transmissions).
+Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. The objective is **not** to minimize WER or maximize MOS, but to **match the real acoustic difficulty distribution** (including the hardest 10–25% of transmissions), while reserving ~20% of training audio for the `wild` domain-generalization profile.
 
 Two independent judges evaluate a 140-voice English bank (`2 draws/voice`) against 300 real clips per corpus:
 - **Neutral listener (`scripts/difficulty.py`)**: `wav2vec2-large` fine-tuned on **ATCOSIM only** (knows ATC vocabulary, never heard ATCO2 or UWB radios).
@@ -106,12 +106,12 @@ Two independent judges evaluate a 140-voice English bank (`2 draws/voice`) again
   - **LTAS Error**: mean absolute spectral difference (dB) across 200 Hz bands (`300–3700 Hz`) on active speech frames (lower = closer spectral tilt to real radio).
   - **DNSMOS BAK**: perceived background noise score (target = match the real corpus median).
 
-| Corpus | Mean LTAS Error (v5.1 → v5.2) | Neutral Listener WER (v5.1 → v5.2 / **Real**) | Very Hard Clips `>=80% WER` (v5.1 → v5.2 / **Real**) | Median DNSMOS BAK (v5.2 / **Real**) |
+| Corpus | Mean LTAS Error (pre-1.0 → **v1.x**) | Neutral Listener WER (pre-1.0 → **v1.x** / **Real**) | Very Hard Clips `>=80% WER` (pre-1.0 → **v1.x** / **Real**) | Median DNSMOS BAK (**v1.x** / **Real**) |
 |---|---|---|---|---|
 | **ATCO2** (16 kHz SDR) | `2.7 dB → 1.2 dB` (-56%) | `70.0% → 80.6%` / **79.5%** | `46% → 63%` / **63%** | `2.22` / **2.07** |
 | **UWB-ATCC** (8 kHz Tower) | `3.0 dB → 0.9 dB` (-70%) | `58.0% → 82.6%` / **80.6%** | `29% → 67%` / **60%** | `2.87` / **2.99** |
 
-> *Note: Following the v5.2 measurement above, UWB weak-transmission probability (`bad`) was tuned from `0.25` to `0.20` to bring the very-hard tail closer to `60%`. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4` to match Chatterbox brightness to the calibrated English baseline.*
+> *Note: Following the initial calibration pass, UWB weak-transmission probability (`bad`) was tuned from `0.25` to `0.20` to bring the very-hard tail closer to `60%`. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4` to match Chatterbox brightness to the calibrated English baseline.*
 
 ---
 
@@ -187,7 +187,7 @@ tetu-synth-atc/
 git clone https://github.com/PrivacyOnion/tetu-synth-atc.git
 cd tetu-synth-atc
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[tts,eval,dev]"   # or: pip install -r requirements.txt
 ```
 
 **Dedicated Chatterbox venv (for French TTS):**
@@ -203,7 +203,8 @@ python3 -m venv venv_cb
 
 ```bash
 python3 tests/test_smoke.py
-python3 scripts/audit_text_fr.py 3000
+python3 scripts/audit_text_fr.py 3000 --strict
+pytest -v
 ```
 
 ### 3. Minimal Python Library Usage
@@ -211,18 +212,26 @@ python3 scripts/audit_text_fr.py 3000
 You can call the phraseology generators and VHF AM radio channel directly from Python:
 
 ```python
-import sys, numpy as np
-sys.path.insert(0, "tsa")
-
-import atc_text as T, fr_gen as F, radio4 as R4
+import numpy as np
+from tsa import atc_text as T, fr_gen as F, radio4 as R4
 
 # 1. Sample bilingual ATC utterances
 en_text, en_segs, en_meta = T.sample(T.Gen(42))
 fr_sample = F.sample(42)
 
-# 2. Pass any 16 kHz mono float32 speech waveform through the physical VHF AM channel
+# 2. Pass any 16 kHz mono float32 speech waveform through ATCO2, UWB, or Wild OOD radio channels
 clean_speech = np.zeros(16000 * 2, dtype=np.float32)  # replace with TTS audio
-radio_wav, chan_info = R4.Channel(style="atco2")(clean_speech, np.random.default_rng(7), role="pilot")
+radio_wav, chan_info = R4.Channel(style="wild")(clean_speech, np.random.default_rng(7), role="pilot")
+```
+
+### 4. Production Dataset Generation (`scripts/generate_dataset.py`)
+
+```bash
+# Dry-run: verify speaker-disjoint train/val splits and style mix (40% ATCO2 / 40% UWB / 20% Wild)
+python3 scripts/generate_dataset.py --out output/demo --num-en 100 --num-fr 100 --dry-run
+
+# Full synthesis with resume, strict French PER <= 15%, and Parquet export
+python3 scripts/generate_dataset.py --out output/tsa_v1 --num-en 2000 --num-fr 2000 --resume --export-parquet
 ```
 
 ### 4. Download Piper Models & Run Calibration

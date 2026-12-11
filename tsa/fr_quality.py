@@ -12,8 +12,12 @@ import numpy as np
 os.environ.setdefault('HF_HUB_OFFLINE', '1'); os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
 import torch
 torch.set_num_threads(2)
-import audit_audio as A          # sets the espeak library
-import metrics4 as M
+try:
+    from . import audit_audio as A          # sets the espeak library
+    from . import metrics4 as M
+except ImportError:
+    import audit_audio as A          # sets the espeak library
+    import metrics4 as M
 
 _ASR = {}
 

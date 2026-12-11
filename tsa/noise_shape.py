@@ -1,10 +1,14 @@
 """Noise and speech spectra of real vs synthetic clips, band by band, relative to the 300-2600 Hz speech level.
 usage: noise_shape.py TAG"""
 import os, sys, io, json, glob
-import paths as P
+try:
+    from . import paths as P
+    from . import metrics4 as M
+except ImportError:
+    import paths as P
+    import metrics4 as M
 import numpy as np, pandas as pd, soundfile as sf
 from scipy.signal import resample_poly
-import metrics4 as M
 def dec(a):
     x, sr = sf.read(io.BytesIO(a['bytes']), dtype='float64')
     if x.ndim > 1: x = x.mean(1)

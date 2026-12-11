@@ -8,7 +8,7 @@
 
 ## Validation Principles
 - Realism is proven through quantitative measurement against held-out real recordings, never by ear alone. Target listening difficulty must match real data: neither easier nor harder.
-- The `v4.8` English voices (`tsa/gen4.py`) are the frozen reference baseline: do not alter them without measured justification.
+- **Version Policy**: TSA uses a single SemVer version (`v1.x.y` in `pyproject.toml`, `tsa/__init__.py`, and GitHub Releases). Historical labels (`v4.8`, `v5.1`, `v5.2`) refer only to pre-1.0 internal development milestones.
 - ASR models are used strictly as intelligibility measurement instruments.
 
 ## Hard Constraints
@@ -29,14 +29,16 @@
    - `tsa/fr_post.py`: `pyworld` DIO + centroid trimming, truncation detection, unvoiced breath replacement (50–200 ms pauses at `-70 dBFS`), `ffmpeg atempo` syllable-rate pacing.
    - `tsa/fr_quality.py`: offline French ASR (`bofenghuang/asr-wav2vec2-ctc-french`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
 3. **Physical VHF AM Radio Channel**
-   - `tsa/radio4.py`: `Channel(style)(y, rng, role) -> (z, info)` for `atco2` and `uwb`.
+   - `tsa/radio4.py`: `Channel(style)(y, rng, role) -> (z, info)` for `atco2`, `uwb`, and `wild` (domain generalization: `voip_stream`, `handheld_harsh`, physical RF `heterodyne`, `clean_digital`).
+   - `scripts/generate_dataset.py`: production bilingual CLI with strictly speaker-disjoint `train/val` splits, resumable JSONL, strict PER gate, and Parquet export.
    - Stages: PTT-gated cockpit/room scene → boom mic + LTAS-calibrated `voice_eq` + feed-forward ALC + asymmetric `tanh`/hard clip + TX filter → AM carrier modulation + key ramps + fading + RF AWGN (CNR) → SDR/narrow IF + envelope detector + carrier-driven AGC + coupling high-pass + squelch + 50 Hz hum → 16 kHz peak-normalized (ATCO2) or 511-tap Kaiser FIR 8 kHz + G.711 A-law (UWB).
 4. **Calibration & Lots**
    - `scripts/difficulty.py STYLE [json_overrides] [draws]`: neutral listener (`wav2vec2` fine-tuned on ATCOSIM only) + DNSMOS on 140-voice English bank.
    - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
    - `scripts/iter_fr51.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v5.2-dev`)
+## Current State (`v1.1.0`)
+- **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
 - **LTAS alignment**: mean spectral error reduced from `2.7 → 1.2 dB` (ATCO2) and `3.0 → 0.9 dB` (UWB) via `voice_eq`.
 - **Neutral listener calibration (2 draws/voice)**:
   - ATCO2: `80.6%` WER vs `79.5%` real; `63%` vs `63%` very hard; median BAK `2.22` vs `2.07`.

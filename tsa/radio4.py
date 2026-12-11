@@ -141,6 +141,57 @@ STYLES = {
                 voice_eq=(('pk', 450, 2.5, 1.0, 0.9), ('pk', 1750, -9.5, 1.5, 0.9), ('hs', 2900, -0.5, 0.8, 0))),
 }
 
+# Domain-generalization ("wild") sub-profiles: intentionally diverge from ATCO2 and UWB so ASR models
+# generalize to unseen receivers, VoIP/LiveATC streams, handheld overdrive, stepped-on heterodyne, and clean digital ATC.
+WILD_SUBPROFILES = {
+    # LiveATC / WebSDR / VoIP compressed stream (60 Hz US or 50 Hz EU hum, mu-law/narrowband tilt)
+    'voip_stream': dict(
+        w=0.30, pre=(0.5, 0.02, 0.25), key_lead=(0.02, 0.20), key_tail=(0.02, 0.20), post=(0.5, 0.03, 0.25),
+        squelch=0.75, mute_pre=0.8, sq_tail=(0.02, 0.14),
+        cnr_pilot=(14, 38), cnr_atco=(18, 44), sdr=0.5, if_narrow=(3200, 5800), tx_hp=(240, 420), room_snr=(24, 46),
+        presence=0.25, mid=(0.7, 950, 1800, 1, 5), room_slope=(-6, -2.5), rx_lf=0.35, rumble=(0.005, 0.035), cshift=0.5,
+        alaw=0.35, mulaw=0.45, tx_lp=(2700, 3800), rx_lp_narrow=(2700, 3800), couple_hz=((0.5, 1.0, 20), (30, 90)),
+        rx_lp=True, peak_norm=0.4, rms=(-22.0, 4.5), sr8k=0.5, hum=(0.35, -36, -12), hum_hz=(50.0, 60.0),
+        bad=0.2, bad_cnr=(8, 16), bad_drive=(1.5, 2.4), scene_shift=-2.0,
+        voice_eq=(('pk', 500, 0.5, 2.0, 1.0), ('hs', 2000, -3.5, 2.5, 0)),
+    ),
+    # Handheld transceiver / weak distant aircraft / harsh mic overdrive
+    'handheld_harsh': dict(
+        w=0.25, pre=(0.4, 0.02, 0.2), key_lead=(0.01, 0.15), key_tail=(0.02, 0.18), post=(0.4, 0.02, 0.2),
+        squelch=0.85, mute_pre=0.85, sq_tail=(0.03, 0.18),
+        cnr_pilot=(7, 22), cnr_atco=(12, 30), sdr=0.2, if_narrow=(2600, 4500), tx_hp=(350, 550), room_snr=(14, 28),
+        presence=0.4, mid=(0.9, 1000, 1700, 3, 7), room_slope=(-6, -3), rx_lf=0.5, rumble=(0.01, 0.05), cshift=0.85,
+        alaw=0.4, mulaw=0.2, tx_lp=(2400, 3100), rx_lp_narrow=(2300, 3000), couple_hz=((0.4, 2.0, 25), (45, 140)),
+        rx_lp=True, peak_norm=0.5, rms=(-20.0, 5.0), sr8k=0.65, hum=(0.2, -32, -10), hum_hz=(50.0, 60.0),
+        bad=0.55, bad_cnr=(5, 13), bad_drive=(1.8, 3.0), scene_shift=-4.5, drive_mul=1.8, clip_p=0.75,
+        voice_eq=(('pk', 1300, 3.5, 2.0, 1.1), ('hs', 2400, -6.5, 2.0, 0)),
+    ),
+    # Stepped-on / double transmission with physical RF co-channel heterodyne beat whistle
+    'heterodyne': dict(
+        w=0.20, pre=(0.4, 0.02, 0.2), key_lead=(0.02, 0.15), key_tail=(0.02, 0.18), post=(0.5, 0.03, 0.25),
+        squelch=0.7, mute_pre=0.75, sq_tail=(0.02, 0.14),
+        cnr_pilot=(12, 34), cnr_atco=(16, 40), sdr=0.6, if_narrow=(3200, 5500), tx_hp=(260, 420), room_snr=(20, 40),
+        presence=0.2, mid=(0.8, 900, 1600, 1.5, 4.5), room_slope=(-5.5, -2.5), rx_lf=0.3, rumble=(0.008, 0.04),
+        cshift=0.75, alaw=0.3, mulaw=0.0, tx_lp=(2800, 3800), rx_lp_narrow=(2800, 3800),
+        couple_hz=((0.6, 1.0, 20), (35, 100)), rx_lp=True, peak_norm=0.5, rms=(-21.0, 4.5), sr8k=0.4,
+        hum=(0.15, -35, -15), bad=0.3, bad_cnr=(7, 15), bad_drive=(1.5, 2.4), scene_shift=-2.5,
+        heterodyne=0.95,
+        voice_eq=(('pk', 420, 1.5, 1.5, 1.0), ('hs', 1800, -4.5, 2.0, 0)),
+    ),
+    # Modern digital VHF / ED-137 IP intercom / clean wideband headset (prevents overfitting to heavy noise)
+    'clean_digital': dict(
+        w=0.25, pre=(0.3, 0.02, 0.18), key_lead=(0.01, 0.10), key_tail=(0.01, 0.12), post=(0.3, 0.02, 0.18),
+        squelch=0.4, mute_pre=0.6, sq_tail=(0.01, 0.08),
+        cnr_pilot=(28, 55), cnr_atco=(34, 60), sdr=0.95, if_narrow=(5000, 7200), tx_hp=(160, 280), room_snr=(36, 58),
+        presence=0.1, mid=(0.4, 900, 1800, 0.5, 2.5), room_slope=(-5, -2), rx_lf=0.0, rumble=(0.001, 0.01),
+        cshift=0.2, alaw=0.0, mulaw=0.0, tx_lp=(3800, 5200), rx_lp_narrow=(3800, 5200),
+        couple_hz=((0.8, 1.0, 15), (20, 50)), rx_lp=False, peak_norm=0.8, rms=(-18.0, 3.0), sr8k=0.0,
+        hum=(0.05, -42, -28), bad=0.05, bad_cnr=(16, 24), bad_drive=(1.2, 1.6), scene_shift=2.0,
+        drive_mul=0.65, clip_p=0.1,
+        voice_eq=(('hs', 2600, -1.5, 1.5, 0),),
+    ),
+}
+
 
 _DEC = {}
 
@@ -165,15 +216,38 @@ def _alaw(y, A=87.6):
     return np.sign(y) * ex
 
 
+def _mulaw(y, mu=255.0):
+    """G.711 mu-law (North America / VoIP feeds), 8-bit codes, encode then decode"""
+    ax = np.minimum(np.abs(y), 1.0)
+    c = np.log1p(mu * ax) / np.log1p(mu)
+    c = np.round(c * 127) / 127
+    ex = (np.expm1(c * np.log1p(mu))) / mu
+    return np.sign(y) * ex
+
+
 class Channel:
-    def __init__(self, style='atco2', tilt=None):
+    def __init__(self, style='atco2', tilt=None, subprofile=None):
         self.style = style
-        self.P = STYLES[style]
+        self.subprofile = subprofile
+        self.P = None if style == 'wild' else STYLES[style]
         self.tilt = tilt  # optional (low_shelf_db, high_shelf_db) sampler calibrated on real data
 
+    def _pick_params(self, rng):
+        if self.style != 'wild':
+            return self.P, None
+        if self.subprofile is not None:
+            return WILD_SUBPROFILES[self.subprofile], self.subprofile
+        names = list(WILD_SUBPROFILES)
+        w = np.array([WILD_SUBPROFILES[k]['w'] for k in names], dtype=np.float64)
+        w /= w.sum()
+        pick = names[int(rng.choice(len(names), p=w))]
+        return WILD_SUBPROFILES[pick], pick
+
     def __call__(self, speech, rng, role='pilot'):
-        P = self.P
+        P, sub = self._pick_params(rng)
         info = {'style': self.style}
+        if sub is not None:
+            info['subprofile'] = sub
         bad = rng.random() < P.get('bad', 0.0)          # weak / over-driven / fading transmission (real tail)
         if bad:
             info['bad'] = True
@@ -291,6 +365,21 @@ class Channel:
             cnr = rng.uniform(*P.get('bad_cnr', (12, 20)))
         sigma = 10 ** (-cnr / 20) / np.sqrt(2)
         r = env + sigma * (rng.standard_normal(N) + 1j * rng.standard_normal(N))
+        # Physical co-channel heterodyne (stepped-on double transmission): interfering carrier beats in AM envelope
+        if rng.random() < P.get('heterodyne', 0.0) and (on1 - on0) > int(0.3 * FS):
+            hlen = int(rng.uniform(0.20, 0.65) * (on1 - on0))
+            h0 = int(rng.uniform(on0, max(on0 + 1, on1 - hlen)))
+            h1 = min(N, h0 + hlen)
+            hl = h1 - h0
+            f_beat = rng.uniform(350.0, 1900.0)
+            drift = 1.0 + rng.uniform(0.002, 0.02) * _slow(hl, rng, 1.5)
+            ph = 2 * np.pi * np.cumsum(f_beat * drift) / FS + rng.uniform(0, 2 * np.pi)
+            amp = rng.uniform(0.18, 0.55)
+            ramp = np.minimum(1.0, np.arange(hl) / max(1, int(0.015 * FS))) * np.minimum(
+                1.0, (hl - np.arange(hl)) / max(1, int(0.015 * FS))
+            )
+            r[h0:h1] += amp * ramp * np.exp(1j * ph)
+            info['heterodyne_hz'] = round(f_beat, 1)
         info['cnr'] = round(cnr, 1)
         # ---------------- receiver
         sdr = rng.random() < P['sdr']
@@ -313,9 +402,10 @@ class Channel:
             y = sosfilt(_sos('low', min(rng.uniform(*P['rx_lp_narrow']), 7000), 4), y)
         info['receiver'] = 'sdr' if sdr else 'narrow'
         ph, h_lo, h_hi = P.get('hum', (0.0, -40, -30))
-        if rng.random() < ph:                       # receiver / recorder mains hum (ground loop): 50 Hz + harmonics
+        if rng.random() < ph:                       # receiver / recorder mains hum (ground loop): 50/60 Hz + harmonics
             t = np.arange(N) / FS
-            f_m = 50.0 * rng.uniform(0.995, 1.005)
+            base_hz = float(rng.choice(P.get('hum_hz', (50.0,))))
+            f_m = base_hz * rng.uniform(0.995, 1.005)
             hum = sum(rng.uniform(0.2, 1.0) * k ** -rng.uniform(0.3, 1.2) * np.sin(2 * np.pi * f_m * k * t + rng.uniform(0, 6.3))
                       for k in range(1, 7))
             hum = hum + 0.3 * sosfilt(_sos('low', rng.uniform(80, 160), 2), rng.standard_normal(N)) * np.std(hum)
@@ -349,6 +439,7 @@ class Channel:
         peak_norm = rng.random() < P['peak_norm']
         rms_db = rng.normal(*P['rms'])
         alaw = rng.random() < P['alaw']
+        mulaw = (not alaw) and (rng.random() < P.get('mulaw', 0.0))
 
         def level(v):                       # file level: peak-normalised (ATCO2) or a recorder RMS (UWB)
             if peak_norm:
@@ -358,12 +449,15 @@ class Channel:
             return v * 0.98 / pk if pk > 0.98 else v
 
         if rng.random() < P['sr8k']:
-            # 8 kHz recorder: anti-alias, 8 kHz samples, G.711 A-law on those samples, then the 16 kHz copy
-            # (A-law noise now stays below 4 kHz, as in a real 8 kHz file played at 16 kHz)
+            # 8 kHz recorder: anti-alias, 8 kHz samples, G.711 A-law/mu-law on those samples, then the 16 kHz copy
+            # (codec noise now stays below 4 kHz, as in a real 8 kHz file played at 16 kHz)
             y8 = level(_dec2(y, rng.uniform(3880, 3940)))
             if alaw:
                 y8 = _alaw(y8)
                 info['recorder'] = 'g711a'
+            elif mulaw:
+                y8 = _mulaw(y8)
+                info['recorder'] = 'g711u'
             y = soxr.resample(y8, 8000, 16000, quality='VHQ')[:N]   # clean 2x copy: no images above 4 kHz
             pk = np.abs(y).max()
             if pk > 0.99:
@@ -374,5 +468,8 @@ class Channel:
             if alaw:
                 y = _alaw(y)
                 info['recorder'] = 'g711a'
+            elif mulaw:
+                y = _mulaw(y)
+                info['recorder'] = 'g711u'
         info['speech_span'] = (round(s0 / FS, 3), round((s0 + n_sp) / FS, 3))
         return y.astype(np.float32), info

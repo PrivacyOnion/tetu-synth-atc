@@ -4,8 +4,12 @@ import numpy as np
 import soundfile as sf
 import soxr
 
-import atc_text as T
-import voices as V
+try:
+    from . import atc_text as T
+    from . import voices as V
+except ImportError:
+    import atc_text as T
+    import voices as V
 
 FS = 16000
 

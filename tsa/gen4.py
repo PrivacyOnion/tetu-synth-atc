@@ -13,11 +13,18 @@ import os, json, glob, random, unicodedata, re
 import numpy as np
 import soxr
 
-import paths as P
-import atc_text as T
-import voices as V
-import gen as G3
-import radio4 as R4
+try:
+    from . import paths as P
+    from . import atc_text as T
+    from . import voices as V
+    from . import gen as G3
+    from . import radio4 as R4
+except ImportError:
+    import paths as P
+    import atc_text as T
+    import voices as V
+    import gen as G3
+    import radio4 as R4
 
 FS = 16000
 

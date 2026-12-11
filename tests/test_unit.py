@@ -1,0 +1,148 @@
+"""Unit tests for Tetu Synth ATC (TSA) — offline, lightweight, fast."""
+import json
+import os
+import sys
+import numpy as np
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+
+def test_package_imports():
+    import tsa
+    from tsa import atc_text, fr_gen, metrics4, paths, radio4
+
+    assert tsa.__version__
+    assert os.path.isdir(paths.DATA_DIR)
+    assert callable(atc_text.sample)
+    assert callable(fr_gen.sample)
+    assert callable(radio4.Channel)
+    assert callable(metrics4.wer_counts)
+
+
+def test_paths_utf8_roundtrip_and_cb_python(tmp_path):
+    from tsa import paths as P
+
+    sample = {'text': 'piste vingt deux gauche nœuds qnh zéro', 'ipa': 'nø ʁa.daʁ'}
+    fp = tmp_path / 'sample.json'
+    P.write_json(str(fp), sample, ensure_ascii=False, indent=1)
+    loaded = P.read_json(str(fp))
+    assert loaded == sample
+    if os.name == 'nt':
+        assert P.CB_PYTHON.endswith(('python.exe', 'python'))
+    else:
+        assert P.CB_PYTHON.endswith('python')
+
+
+def test_atc_text_determinism_and_scenarios():
+    from tsa import atc_text as T
+
+    t1, s1, m1 = T.sample(T.Gen(123))
+    t2, s2, m2 = T.sample(T.Gen(123))
+    assert (t1, s1, m1) == (t2, s2, m2)
+    assert len(T.SCENARIOS) == 11
+    seen = set()
+    for i in range(400):
+        txt, segs, meta = T.sample(T.Gen(i))
+        assert txt == txt.lower()
+        assert segs
+        seen.add(meta['scenario'])
+    assert len(seen) >= 8
+
+
+def test_fr_gen_invariants_and_swiss_numbers():
+    from tsa import fr_gen as F
+
+    assert F.num(70, swiss=True) == 'septante'
+    assert F.num(90, swiss=True) == 'nonante'
+    assert F.num(80, swiss=True, huitante=True) == 'huitante'
+    assert F.num(80, swiss=False) == 'quatre vingts'
+
+    for seed in range(500):
+        s = F.sample(seed)
+        assert s['lang'] == 'fr'
+        assert s['text'] == s['text'].lower()
+        assert s['tts'].endswith('.')
+        assert s['tts'].count(',') <= 2
+
+
+@pytest.mark.parametrize('style', ['atco2', 'uwb', 'wild'])
+@pytest.mark.parametrize('role', ['pilot', 'atco'])
+def test_radio4_channel_reproducible_and_valid(style, role):
+    from tsa import radio4 as R4
+
+    rng = np.random.default_rng(1)
+    speech = (0.1 * rng.standard_normal(16000 * 2)).astype(np.float32)
+    ch = R4.Channel(style=style)
+    z1, info1 = ch(speech, np.random.default_rng(42), role=role)
+    z2, info2 = ch(speech, np.random.default_rng(42), role=role)
+    assert np.allclose(z1, z2)
+    assert info1 == info2
+    assert z1.dtype == np.float32
+    assert np.isfinite(z1).all()
+    assert np.abs(z1).max() <= 1.01
+    assert info1['style'] == style
+    if style == 'wild':
+        assert info1['subprofile'] in R4.WILD_SUBPROFILES
+    if role == 'atco':
+        assert info1['scene'] == 'room'
+    else:
+        assert info1['scene'] in R4.AIRCRAFT
+
+
+@pytest.mark.parametrize('sub', ['voip_stream', 'handheld_harsh', 'heterodyne', 'clean_digital'])
+def test_radio4_wild_subprofiles(sub):
+    from tsa import radio4 as R4
+
+    speech = (0.1 * np.random.default_rng(3).standard_normal(16000 * 2)).astype(np.float32)
+    z, info = R4.Channel(style='wild', subprofile=sub)(speech, np.random.default_rng(9), role='pilot')
+    assert info['style'] == 'wild'
+    assert info['subprofile'] == sub
+    assert np.isfinite(z).all()
+
+
+def test_metrics4_wer_and_signal():
+    from tsa import metrics4 as M
+
+    ref = M.norm_words("air france one two zero", 'en')
+    hyp = M.norm_words("air france one two zero", 'en')
+    assert M.wer_counts(ref, hyp) == (0, 5)
+    e, n = M.wer_counts(ref, M.norm_words("air france one three zero", 'en'))
+    assert (e, n) == (1, 5)
+
+    x = (0.05 * np.random.default_rng(0).standard_normal(16000)).astype(np.float32)
+    meas = M.measure(x)
+    assert 'wide' in meas and 'sp_range' in meas and np.isfinite(meas['sp_range'])
+
+
+def test_version_consistency():
+    import re
+    import tsa
+
+    pyproject = open(os.path.join(ROOT, 'pyproject.toml'), encoding='utf-8').read()
+    m = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
+    assert m and m.group(1) == tsa.__version__
+
+
+def test_generate_dataset_dry_run_speaker_disjoint_and_resume(tmp_path):
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    out = tmp_path / 'ds'
+    s1 = GD.main(['--out', str(out), '--num-en', '40', '--num-fr', '40', '--val-ratio', '0.2', '--dry-run'])
+    assert s1['total_planned'] == 80
+    assert s1['written'] == 80
+    assert s1['speaker_overlap'] == 0
+    assert s1['train_unique_speakers'] > 0
+    assert s1['val_unique_speakers'] > 0
+
+    train_lines = [json.loads(l) for l in (out / 'train.jsonl').read_text(encoding='utf-8').splitlines() if l.strip()]
+    val_lines = [json.loads(l) for l in (out / 'val.jsonl').read_text(encoding='utf-8').splitlines() if l.strip()]
+    assert len(train_lines) + len(val_lines) == 80
+    GD.verify_speaker_disjoint(train_lines + val_lines)
+
+    # Resuming should write 0 new items
+    s2 = GD.main(['--out', str(out), '--num-en', '40', '--num-fr', '40', '--val-ratio', '0.2', '--dry-run', '--resume'])
+    assert s2['written'] == 0
