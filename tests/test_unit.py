@@ -205,3 +205,21 @@ def test_generate_dataset_config_override_and_clean_rerun(tmp_path):
         for sp in ('train', 'val') if (out / f'{sp}.jsonl').exists()
     )
     assert n_lines == 40
+
+
+def test_vox_refs2_catalog_and_merge():
+    import csv
+    from tsa import paths as P
+
+    with open(P.VOX_REFS2_CSV, encoding='utf-8') as f:
+        rows = list(csv.DictReader(f))
+    spks = [r['spk'] for r in rows]
+    assert len(spks) == len(set(spks)) >= 300
+    pool = [
+        r for r in rows
+        if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
+        and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22
+    ]
+    assert len(pool) >= 160
+    assert sum(r['gender'] == 'female' for r in pool) >= 40
+    assert sum(r['gender'] == 'male' for r in pool) >= 100

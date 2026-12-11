@@ -25,7 +25,7 @@
    - `scripts/audit_text_fr.py` & `scripts/audit_text_en.py`: automated bilingual invariant checks (`--strict` exits 1 on violations).
 2. **Voices & Phonological Transfer**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).
-   - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 54 screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`).
+   - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 163 screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`, 315 unique speakers across 5 shards).
    - `tsa/fr_post.py`: `pyworld` DIO + centroid trimming, truncation detection, unvoiced breath replacement (50–200 ms pauses at `-70 dBFS`), `ffmpeg atempo` syllable-rate pacing.
    - `tsa/fr_quality.py`: offline French ASR (`bofenghuang/asr-wav2vec2-ctc-french`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
 3. **Physical VHF AM Radio Channel**
@@ -37,20 +37,20 @@
    - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
    - `scripts/run_lot.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v1.2.0`)
+## Current State (`v1.3.0`)
 - **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
-- **LTAS alignment**: mean spectral error reduced from `2.7 → 1.2 dB` (ATCO2) and `3.0 → 0.9 dB` (UWB) via `voice_eq`.
-- **Neutral listener calibration (2 draws/voice)**:
-  - ATCO2: `80.6%` WER vs `79.5%` real; `63%` vs `63%` very hard; median BAK `2.22` vs `2.07`.
-  - UWB: `82.6%` WER vs `80.6%` real; `67%` vs `60%` very hard; median BAK `2.87` vs `2.99`.
-  - UWB `bad` parameter adjusted from `0.25` to `0.20` (pending re-verification with `python3 scripts/difficulty.py uwb '' 2`).
-- **Chatterbox recipe (`v5.1+`)**:
+- **LTAS alignment (verified on Kaggle CPU)**: `0.45 dB` mean error (ATCO2) and `0.96 dB` (UWB) via `voice_eq`.
+- **Neutral listener calibration (140 EN voices × 2 draws)**:
+  - ATCO2: `79.0%` WER vs `79.5%` real; `61%` vs `63%` very hard; median BAK `2.21` vs `2.07`.
+  - UWB (`bad=0.20` verified): `79.6%` WER vs `80.6%` real; `62%` vs `60%` very hard; BAK `[1.87, 2.85, 3.73]` vs `[1.83, 2.99, 3.73]`.
+  - Wild (OOD generalization): `75.3%` WER (`p25=57%`), `61%` very hard, SIG `[1.25, 3.20, 3.53]`, BAK `[1.15, 2.10, 3.46]`.
+- **Chatterbox recipe**:
   ```json
   {"exag":[0.3,0.4],"cfg":[0.45,0.55],"temp":0.7,"fast":1.2,"p_fast":0.3,"cfg_fast":[0.55,0.65],"p_female":0.35,"per_max":0.15}
   ```
 
 ## Known Limits & Next Steps
-- **DNSMOS SIG tail in UWB**: synthetic p10 remains cleaner than real (`2.8` vs `1.9`); Kaggle CPU calibration sweep (`filigrane/tsa-v12-calibration`) running to re-verify `bad=0.20`, benchmark `wild`, and tune worst-10% UWB distortion.
-- **French voice pool**: multi-shard `scripts/select_refs.py` ready; VoxPopuli FR `train` expansion running on Kaggle CPU to scale from 54 to 200+ unique radio-like speakers.
+- **UWB-only DNSMOS SIG p10**: synthetic `2.69` vs real `1.93`; overdrive sweep showed blanket TX clipping increases WER (`83.6–86.9%`) without lowering `SIG p10`, so UWB defaults stay locked and `wild` (`SIG p10=1.25`) covers harsh distortion tails.
+- **French voice pool**: expanded 3× from 54 → 163 screened speakers (315 unique across 5 shards); can scale further across `train3..12` via `scripts/select_refs.py --merge-csv`.
 - **French intelligibility metric**: general French ASR does not know ATC callsigns — track `per()` (phoneme error rate), not raw WER, and enforce strict rejection (`PER > 0.15`) during full-scale generation.
 - **CI workflow**: `scripts/ci_workflow.yml` ready to move to `.github/workflows/ci.yml` once `gh auth refresh -s workflow` is authorized.

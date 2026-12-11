@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Version-v1.2.0-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.3.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
@@ -38,7 +38,7 @@ flowchart LR
    - **21 English L2 accent profiles** (`fr`, `de`, `es`, `it`, `pt`, `nl`, `cs`, `sk`, `pl`, `ru`, `uk`, `ro`, `hu`, `tr`, `ar`, `sv`, `da`, `fi`, `el`, `vi`, `hi`), **4 French L2 profiles**, plus real **L2-ARCTIC** speakers.
    - Per-segment `espeak-ng` IPA phonemization → probabilistic L1 transfer rules (`s ~ Beta(2.0, 2.6)`) → constrained strictly to each voice's calibrated phoneme inventory (`vo.inventory()` + `FALLBACK`), avoiding unlearned-phoneme artifacts (such as rolled `r` collapsing into an American flap).
    - **English (`gen4.py`)**: **412 screened speakers** retained from **21 English Piper/VITS ONNX models** (out of 56 downloaded models in `data/model_list.txt` + `fr_FR-mls-medium`), screened at `WER <= 12%` and `DNSMOS SIG >= 3.0`, with per-speaker `sec_per_phone` speaking-rate targeting (`3.7` ATCO / `3.5` pilot wps), ±0.5 semitone timbre jitter, and duration-outlier rejection.
-   - **French (`scripts/select_refs.py`, `scripts/cb_batch.py`)**: Chatterbox Multilingual (24 kHz, GPU/CPU resumable batching) conditioned on **54 radio-like VoxPopuli FR (CC0) prompts** selected out of 137 via composite z-score (`+art_rate`, `+syl_rate`, `-f0_sd`, `-pause_frac`, `-t20`, `-floor_db`) and densest 8-second window extraction.
+   - **French (`scripts/select_refs.py`, `scripts/cb_batch.py`)**: Chatterbox Multilingual (24 kHz, GPU/CPU resumable batching) conditioned on **163 radio-like VoxPopuli FR (CC0) prompts** (51 female / 112 male) selected out of 315 unique speakers across 5 shards (`test` + `validation` + `train0..2`) via composite z-score (`+art_rate`, `+syl_rate`, `-f0_sd`, `-pause_frac`, `-t20`, `-floor_db`) and densest 8-second window extraction.
 
 3. **French Post-Processing & Phoneme Quality Gate (`tsa/fr_post.py`, `tsa/fr_quality.py`)**
    - `pyworld` DIO pitch + spectral centroid trimming (`> 3.5 kHz` preserves sibilants) and end-of-utterance truncation rejection.
@@ -96,22 +96,23 @@ Example metadata sidecar entry (produced by `scripts/run_lot.py` / `radio4.py`):
 
 ---
 
-## Objective Calibration Results (`v1.2.0`)
+## Objective Calibration Results (`v1.3.0`)
 
 Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. The objective is **not** to minimize WER or maximize MOS, but to **match the real acoustic difficulty distribution** (including the hardest 10–25% of transmissions), while reserving ~20% of training audio for the `wild` domain-generalization profile.
 
-Two independent judges evaluate a 140-voice English bank (`2 draws/voice`) against 300 real clips per corpus:
+Two independent judges evaluate a 140-voice English bank (`2 draws/voice = 280 clips`) against 300 real clips per corpus:
 - **Neutral listener (`scripts/difficulty.py`)**: `wav2vec2-large` fine-tuned on **ATCOSIM only** (knows ATC vocabulary, never heard ATCO2 or UWB radios).
 - **Spectral & perceptual judges (`scripts/ltas_check.py`, DNSMOS P.835)**:
   - **LTAS Error**: mean absolute spectral difference (dB) across 200 Hz bands (`300–3700 Hz`) on active speech frames (lower = closer spectral tilt to real radio).
-  - **DNSMOS BAK**: perceived background noise score (target = match the real corpus median).
+  - **DNSMOS SIG / BAK**: perceived speech clarity and background noise scores (target = match the real corpus distribution).
 
-| Corpus | Mean LTAS Error (pre-1.0 → **v1.x**) | Neutral Listener WER (pre-1.0 → **v1.x** / **Real**) | Very Hard Clips `>=80% WER` (pre-1.0 → **v1.x** / **Real**) | Median DNSMOS BAK (**v1.x** / **Real**) |
-|---|---|---|---|---|
-| **ATCO2** (16 kHz SDR) | `2.7 dB → 1.2 dB` (-56%) | `70.0% → 80.6%` / **79.5%** | `46% → 63%` / **63%** | `2.22` / **2.07** |
-| **UWB-ATCC** (8 kHz Tower) | `3.0 dB → 0.9 dB` (-70%) | `58.0% → 82.6%` / **80.6%** | `29% → 67%` / **60%** | `2.87` / **2.99** |
+| Profile / Corpus | Mean LTAS Error | Neutral Listener WER (**v1.3** / **Real**) | Very Hard `>=80% WER` (**v1.3** / **Real**) | DNSMOS SIG `[p10 / p50 / p90]` (**v1.3** / **Real**) | DNSMOS BAK `[p10 / p50 / p90]` (**v1.3** / **Real**) |
+|---|---|---|---|---|---|
+| **ATCO2** (16 kHz SDR) | **`0.45 dB`** | **`79.0%`** / **79.5%** | **`61%`** / **63%** | `1.82 / 3.38 / 3.57` / `1.35 / 3.17 / 3.48` | `1.27 / 2.21 / 3.40` / `1.19 / 2.07 / 2.91` |
+| **UWB-ATCC** (8 kHz Tower, `bad=0.20`) | **`0.96 dB`** | **`79.6%`** / **80.6%** | **`62%`** / **60%** | `2.69 / 3.35 / 3.50` / `1.93 / 3.13 / 3.45` | `1.87 / 2.85 / 3.73` / `1.83 / 2.99 / 3.73` |
+| **`wild` (OOD Generalization)** | *diverse* | **`75.3%`** (`p25=57%`) | **`61%`** | **`1.25 / 3.20 / 3.53`** *(spans clean → harsh)* | `1.15 / 2.10 / 3.46` |
 
-> *Note: Following the initial calibration pass, UWB weak-transmission probability (`bad`) was tuned from `0.25` to `0.20` to bring the very-hard tail closer to `60%`. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4` to match Chatterbox brightness to the calibrated English baseline.*
+> *Calibration findings (`v1.3.0`): Re-verifying UWB with `bad=0.20` brought Neutral Listener WER to `79.6%` (vs `80.6%` real) and Very Hard clips to `62%` (vs `60%` real) with identical BAK quantiles (`p10=1.87 vs 1.83`, `p90=3.73 vs 3.73`). A 3-point overdrive sweep confirmed that raising UWB clipping/drive degrades WER (`83.6–86.9%`) without closing `SIG p10`, so UWB defaults stay locked while `wild` (`SIG p10 = 1.25`) covers harsh speech-distortion edge cases. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4`.*
 
 ---
 
@@ -151,7 +152,7 @@ tetu-synth-atc/
 ├── data/                     # Lightweight metadata & spectral references
 │   ├── model_list.txt        # 56 Piper ONNX voice models (sherpa-onnx catalog)
 │   ├── speakers.json         # Screened speaker catalog (412 EN + 129 FR)
-│   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (137 -> 54 pool)
+│   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (315 -> 163 pool, 51F / 112M)
 │   └── ref/                  # Compressed reference LTAS statistics
 ├── tests/
 │   └── test_smoke.py         # Fast offline smoke tests (grammar, invariants, radio4)
@@ -301,15 +302,16 @@ All paths default relative to the repository root and can be overridden via `TSA
 
 ## Known Limitations & Roadmap
 
-### Completed (`v1.0.0 → v1.2.0`)
+### Completed (`v1.0.0 → v1.3.0`)
 - [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
-- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 21-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits, resumable JSONL manifests, and Parquet export.
+- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 25-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits (`force_speaker` enforced for both EN & FR), resumable JSONL manifests, and Parquet export.
 - [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
 - [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 47 real airports (27 francophone + 20 European/UK hubs), 513 unique real waypoints + procedural 5-letter fixes in both EN and FR, 76 airlines, multi-shard `select_refs.py`, `scripts/audit_text_en.py`, and renamed `scripts/run_lot.py`.
+- [x] **Quantitative Calibration Verification & 3× FR Speaker Pool (`v1.3.0`)**: verified ATCO2 (`0.45 dB LTAS`, `79.0% vs 79.5% WER`), UWB `bad=0.20` (`0.96 dB LTAS`, `79.6% vs 80.6% WER`, `62% vs 60% Very Hard`), `wild` OOD benchmark (`75.3% WER`, `SIG p10=1.25`), expanded VoxPopuli FR pool from **54 → 163 screened speakers** (315 unique, 51 F / 112 M), and added incremental `--merge-csv` support to `scripts/select_refs.py`.
 
-### Current Limitations & Next Steps
-- **UWB `bad=0.20` & p10 DNSMOS SIG tail (`2.8` synth vs `1.9` real)**: a calibration job is running on Kaggle CPU (`difficulty.py` + UWB overdrive/narrowband sweep + `wild` benchmark) to quantitatively close the UWB worst-10% speech-distortion gap while preserving neutral-listener WER and LTAS alignment.
-- **French speaker diversity (54 → 200+ speakers)**: multi-shard VoxPopuli FR `train` screening is implemented in `scripts/select_refs.py` and queued in the calibration run; integrating the expanded `vox_refs2.csv` will reduce speaker overfitting on large-scale French ASR training.
+### Remaining Limitations & Future Work
+- **UWB-only DNSMOS SIG p10 (`2.69` synth vs `1.93` real)**: measured overdrive sweeps confirmed blanket TX clipping harms WER without lowering `SIG p10`; the mixed training pipeline (`40% ATCO2 / 40% UWB / 20% Wild`) compensates via `wild` (`SIG p10 = 1.25`), while isolating UWB-specific worst-10% distortion (e.g., localized RF dropouts) remains optional polish.
+- **Further French speaker scaling**: `data/vox_refs2.csv` now covers 5 VoxPopuli FR shards (163 screened / 315 unique); additional `train` shards (`train3..12`) can be streamed and merged incrementally with `scripts/select_refs.py --merge-csv`.
 - **French intelligibility metric**: general-domain French ASR does not know ATC callsigns — continue tracking phoneme error rate (`per()`) rather than raw WER and enforce strict rejection (`PER > 0.15`) during production generation.
 - **GitHub Actions CI activation**: copy `scripts/ci_workflow.yml` to `.github/workflows/ci.yml` after granting `workflow` OAuth scope (`gh auth refresh -s workflow`).
 - **French L2 accents in Chatterbox**: currently L2 phonological transfer runs on Piper ONNX (21 EN / 4 FR profiles); extending multi-accent French delivery to neural prompt-based TTS remains future work.
