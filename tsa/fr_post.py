@@ -20,7 +20,9 @@ HOP = 160
 
 
 def _frames(y, win=400):
-    n = 1 + max(0, (len(y) - win) // HOP)
+    if len(y) < win:
+        y = np.pad(y, (0, win - len(y)))
+    n = 1 + (len(y) - win) // HOP
     idx = np.arange(win)[None, :] + HOP * np.arange(n)[:, None]
     X = np.abs(np.fft.rfft(y[idx] * np.hanning(win), axis=1)) ** 2
     f = np.fft.rfftfreq(win, 1 / FS)
@@ -105,12 +107,26 @@ def regap(y, rng, min_ms=120):
     return z.astype(np.float32), len(gs), sum(1 for g in gs if g[2])
 
 
+def _atempo_chain(factor):
+    """Build valid ffmpeg atempo filter chain (each stage constrained to [0.5, 2.0])."""
+    parts = []
+    f = float(factor)
+    while f > 2.0:
+        parts.append('atempo=2.000')
+        f /= 2.0
+    while f < 0.5:
+        parts.append('atempo=0.500')
+        f /= 0.5
+    parts.append(f'atempo={f:.3f}')
+    return ','.join(parts)
+
+
 def tempo(y, factor):
     if abs(factor - 1) < 0.02:
         return np.asarray(y, np.float32)
     pcm = (np.clip(y, -1, 1) * 32767).astype('<i2').tobytes()
     p = subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'pipe:0',
-                        '-filter:a', f'atempo={factor:.3f}', '-f', 's16le', '-ar', '16000', '-ac', '1', 'pipe:1'],
+                        '-filter:a', _atempo_chain(factor), '-f', 's16le', '-ar', '16000', '-ac', '1', 'pipe:1'],
                        input=pcm, capture_output=True)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.decode(errors='replace')[:300])

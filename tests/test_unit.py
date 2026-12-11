@@ -176,3 +176,11 @@ def test_radio4_extreme_inputs_safe():
         for sig in cases:
             z, _ = ch(sig, np.random.default_rng(7), role='pilot')
             assert z.dtype == np.float32 and len(z) > 0 and np.isfinite(z).all()
+
+
+def test_tstretch_atempo_chain():
+    from tsa import tstretch as TS
+
+    assert TS._atempo_chain(1.25) == 'atempo=1.2500'
+    assert TS._atempo_chain(2.5) == 'atempo=2.0000,atempo=1.2500'
+    assert TS._atempo_chain(0.25) == 'atempo=0.5000,atempo=0.5000'

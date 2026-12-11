@@ -54,7 +54,9 @@ def load(x, sr=None):
 
 
 def frames_db(y, win=400, hop=160, band=(250, 3800)):
-    n = 1 + max(0, (len(y) - win) // hop)
+    if len(y) < win:
+        y = np.pad(y, (0, win - len(y)))
+    n = 1 + (len(y) - win) // hop
     idx = np.arange(win)[None, :] + hop * np.arange(n)[:, None]
     X = np.fft.rfft(y[idx] * np.hanning(win), axis=1)
     f = np.fft.rfftfreq(win, 1 / 16000)
