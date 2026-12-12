@@ -37,7 +37,7 @@
    - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
    - `scripts/run_lot.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v1.3.0`)
+## Current State (`v1.3.1`)
 - **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
 - **LTAS alignment (verified on Kaggle CPU)**: `0.45 dB` mean error (ATCO2) and `0.96 dB` (UWB) via `voice_eq`.
 - **Neutral listener calibration (140 EN voices × 2 draws)**:
