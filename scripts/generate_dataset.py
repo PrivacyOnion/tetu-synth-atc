@@ -135,9 +135,11 @@ def split_speakers(speakers, val_ratio, seed, stratum_fn=None):
 
 
 def verify_speaker_disjoint(records):
-    """Assert that train and val splits share zero speakers per language."""
+    """Assert that train and val splits share zero speech speakers per language."""
     by_split = {'train': set(), 'val': set()}
     for r in records:
+        if r.get('role') == 'noise' or r.get('lang') == 'noise':
+            continue
         sp = r.get('split')
         spk = r.get('speaker_id')
         if sp in by_split and spk:
@@ -148,7 +150,10 @@ def verify_speaker_disjoint(records):
     return len(by_split['train']), len(by_split['val'])
 
 
-def build_plan(num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2026, speakers_file=None, fr_csv=None):
+def build_plan(
+    num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2026,
+    speakers_file=None, fr_csv=None, noise_only_ratio=0.0,
+):
     """Create a deterministic, stratified, speaker-disjoint, style- & role-balanced utterance plan."""
     en_spks = load_en_speakers(speakers_file)
     fr_pool = load_fr_prompts(fr_csv)
@@ -266,6 +271,33 @@ def build_plan(num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2
             'text': s['text'],
             'tts': s['tts'],
         })
+
+    # ---- Optional VHF noise/squelch-only negative clips (text='', role='noise')
+    n_speech = num_en + num_fr
+    n_noise = int(round(n_speech * float(noise_only_ratio))) if (noise_only_ratio and n_speech > 0) else 0
+    if n_noise > 0:
+        has_val = val_ratio > 0.0 and any(r['split'] == 'val' for r in records)
+        n_noise_val = int(round(n_noise * val_ratio)) if has_val else 0
+        noise_splits = ['val'] * n_noise_val + ['train'] * (n_noise - n_noise_val)
+        rng.shuffle(noise_splits)
+        for i in range(n_noise):
+            n_seed = seed * 1000 + 900_000 + i
+            sp = noise_splits[i]
+            dur_s = round(rng.uniform(1.2, 4.5), 3)
+            records.append({
+                'id': f'noise_{i + 1:06d}',
+                'split': sp,
+                'lang': 'noise',
+                'style': _pick_style(i),
+                'role': 'noise',
+                'scenario': 'noise_only',
+                'kind': 'vhf_noise',
+                'seed': n_seed,
+                'duration_s': dur_s,
+                'speaker_id': f'noise_{sp}',
+                'text': '',
+                'tts': '',
+            })
 
     verify_speaker_disjoint(records)
     return {
@@ -528,6 +560,7 @@ def synthesize_fr(
                     stderr=subprocess.STDOUT,
                 )
 
+            post_batch = []
             for it in todo:
                 am = attempt_meta[it['id']]
                 wav_fp = os.path.join(cand_dir, f"{am['cid']}.wav")
@@ -551,7 +584,10 @@ def synthesize_fr(
                 post_fp = os.path.join(cand_dir, f"{am['cid']}_post.wav")
                 sf.write(post_fp, y, 16000, subtype='PCM_16')
                 chunk_files.append(post_fp)
-                hyp = Q.asr(y)
+                post_batch.append((it, am, post_fp, y, cut, n_breath, tempo))
+
+            hyps = Q.asr_batch([row[3] for row in post_batch]) if post_batch else []
+            for (it, am, post_fp, _y, cut, n_breath, tempo), hyp in zip(post_batch, hyps):
                 per = round(Q.per(it['tts'], hyp), 4)
                 ok = (per <= per_max) and (not cut)
                 cand = {'post_fp': post_fp, 'hyp': hyp, 'per': per, 'cut': cut, 'ok': ok,
@@ -611,6 +647,49 @@ def synthesize_fr(
     return written, dropped
 
 
+def synthesize_noise(records, out_dir, done_ids, save_clean=False):
+    """Synthesize realistic VHF noise/squelch-only negative clips (text='', role='noise')."""
+    import numpy as np
+    import soundfile as sf
+    from tsa import radio4 as R4
+
+    chans = {st: R4.Channel(style=st) for st in ('atco2', 'uwb', 'wild')}
+    written = 0
+    for rec in records:
+        if rec['id'] in done_ids:
+            continue
+        wav_dir = os.path.join(out_dir, rec['split'], 'wav')
+        os.makedirs(wav_dir, exist_ok=True)
+        rng = np.random.default_rng([rec['seed'], 7])
+        z, cinfo = chans[rec['style']].noise_only(float(rec.get('duration_s', 2.5)), rng)
+        wav_rel = os.path.join(rec['split'], 'wav', f"{rec['id']}.wav").replace('\\', '/')
+        sf.write(os.path.join(out_dir, wav_rel), z, 16000, subtype='PCM_16')
+        if save_clean:
+            clean_dir = os.path.join(out_dir, rec['split'], 'clean')
+            os.makedirs(clean_dir, exist_ok=True)
+            sf.write(os.path.join(clean_dir, f"{rec['id']}.wav"), np.zeros_like(z), 16000, subtype='PCM_16')
+        out_rec = {
+            'id': rec['id'],
+            'split': rec['split'],
+            'lang': 'noise',
+            'style': rec['style'],
+            'role': 'noise',
+            'scenario': 'noise_only',
+            'kind': rec.get('kind', 'vhf_noise'),
+            'accent': '',
+            'voice_label': 'noise_only',
+            'speaker_id': rec['speaker_id'],
+            'audio_path': wav_rel,
+            'duration_s': round(len(z) / 16000.0, 3),
+            'text': '',
+            'tts_text': '',
+            'channel': cinfo,
+        }
+        _append_jsonl(os.path.join(out_dir, f"{rec['split']}.jsonl"), out_rec)
+        written += 1
+    return written
+
+
 def parse_args(argv=None):
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument('--config')
@@ -624,6 +703,7 @@ def parse_args(argv=None):
     ap.add_argument('--styles', default='atco2,uwb,wild', help='Comma-separated radio channel styles (atco2,uwb,wild)')
     ap.add_argument('--style-weights', default=None, help='Optional comma-separated weights matching --styles (default 0.4,0.4,0.2 for atco2,uwb,wild)')
     ap.add_argument('--val-ratio', type=float, default=0.1, help='Fraction of speakers/utterances reserved for val')
+    ap.add_argument('--noise-only-ratio', type=float, default=0.0, help='Extra fraction of VHF noise/squelch-only negative clips (text="", 0.0-0.5)')
     ap.add_argument('--seed', type=int, default=2026, help='Master deterministic seed (>= 0)')
     ap.add_argument('--per-max', type=float, default=0.15, help='Strict max French phoneme error rate')
     ap.add_argument('--max-attempts', type=int, default=3, help='Max French TTS attempts per utterance')
@@ -652,6 +732,8 @@ def main(argv=None):
     args = parse_args(argv)
     if args.seed < 0:
         raise ValueError(f'--seed must be >= 0, got {args.seed}')
+    if not (0.0 <= args.noise_only_ratio <= 0.5):
+        raise ValueError(f'--noise-only-ratio must be in [0.0, 0.5], got {args.noise_only_ratio}')
     if args.num_shards < 1 or not (0 <= args.shard_index < args.num_shards):
         raise ValueError(f'Invalid shard settings: shard_index={args.shard_index}, num_shards={args.num_shards}')
     styles = [s.strip() for s in args.styles.split(',') if s.strip()]
@@ -672,7 +754,10 @@ def main(argv=None):
         style_weights = [0.4, 0.4, 0.2]
 
     os.makedirs(args.out, exist_ok=True)
-    plan = build_plan(args.num_en, args.num_fr, styles, style_weights=style_weights, val_ratio=args.val_ratio, seed=args.seed)
+    plan = build_plan(
+        args.num_en, args.num_fr, styles, style_weights=style_weights, val_ratio=args.val_ratio,
+        seed=args.seed, noise_only_ratio=args.noise_only_ratio,
+    )
     all_records = plan['records']
     n_train_spks, n_val_spks = verify_speaker_disjoint(all_records)
     records = [r for idx, r in enumerate(all_records) if idx % args.num_shards == args.shard_index]
@@ -704,6 +789,7 @@ def main(argv=None):
             'written': written,
             'train_records': sum(r['split'] == 'train' for r in records),
             'val_records': sum(r['split'] == 'val' for r in records),
+            'noise_records': sum(r['role'] == 'noise' for r in records),
             'train_unique_speakers': n_train_spks,
             'val_unique_speakers': n_val_spks,
             'speaker_overlap': 0,
@@ -712,6 +798,7 @@ def main(argv=None):
     else:
         en_recs = [r for r in records if r['lang'] == 'en']
         fr_recs = [r for r in records if r['lang'] == 'fr']
+        noise_recs = [r for r in records if r['lang'] == 'noise']
         n_en, drop_en = synthesize_en(
             en_recs, plan['en_pools'], args.out, done_ids, save_clean=args.save_clean, en_buckets=plan['en_buckets'],
         ) if en_recs else (0, 0)
@@ -720,6 +807,7 @@ def main(argv=None):
             per_max=args.per_max, max_attempts=args.max_attempts, save_clean=args.save_clean,
             chunk_size=args.fr_chunk_size, clean_cache=args.clean_cache, fr_by_gender=plan['fr_by_gender'],
         ) if fr_recs else (0, 0)
+        n_noise = synthesize_noise(noise_recs, args.out, done_ids, save_clean=args.save_clean) if noise_recs else 0
         fr_attempted = n_fr + drop_fr
         summary = {
             'mode': 'synthesize',
@@ -730,6 +818,7 @@ def main(argv=None):
             'dropped_en': drop_en,
             'written_fr': n_fr,
             'dropped_fr': drop_fr,
+            'written_noise': n_noise,
             'fr_pass_rate': round(n_fr / fr_attempted, 4) if fr_attempted else None,
             'train_unique_speakers': n_train_spks,
             'val_unique_speakers': n_val_spks,

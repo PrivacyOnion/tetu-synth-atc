@@ -35,7 +35,7 @@ class RadioAugment:
         self.channels = {s: R4.Channel(style=s) for s in self.styles}
         self._rng = np.random.default_rng(seed)
 
-    def __call__(self, speech, role='pilot', lang='en', rng=None, return_info=False):
+    def __call__(self, speech, role='pilot', lang='en', rng=None, return_info=False, interferer=None):
         r = rng if rng is not None else self._rng
         x = np.asarray(speech, dtype=np.float32)
         if x.size == 0:
@@ -46,8 +46,14 @@ class RadioAugment:
         if lang == 'fr' and self.fr_shelf_db != 0.0:
             x = R4._shelf(x, 2000, self.fr_shelf_db, True).astype(np.float32)
         st = self.styles[int(r.choice(len(self.styles), p=self.probs))]
-        z, info = self.channels[st](x, r, role=role)
+        z, info = self.channels[st](x, r, role=role, interferer=interferer)
         info['applied'] = True
+        return (z, info) if return_info else z
+
+    def noise_only(self, dur_s=2.0, rng=None, return_info=False):
+        r = rng if rng is not None else self._rng
+        st = self.styles[int(r.choice(len(self.styles), p=self.probs))]
+        z, info = self.channels[st].noise_only(dur_s, r)
         return (z, info) if return_info else z
 
 
@@ -65,10 +71,12 @@ class ATCRadioCollator:
 
         wavs = []
         texts = []
-        for f in features:
+        n_f = len(features)
+        for idx, f in enumerate(features):
             w = np.asarray(f['audio'], dtype=np.float32)
             if self.augment is not None:
-                w = self.augment(w, role=f.get('role', 'pilot'), lang=f.get('lang', 'en'))
+                inter = np.asarray(features[(idx + 1) % n_f]['audio'], dtype=np.float32) if n_f > 1 else None
+                w = self.augment(w, role=f.get('role', 'pilot'), lang=f.get('lang', 'en'), interferer=inter)
             # Peak-normalize into [-0.9, 0.9] with brief edge silence matching ASR inference
             pk = float(np.abs(w).max())
             if pk > 1e-9:

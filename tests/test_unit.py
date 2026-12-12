@@ -271,7 +271,7 @@ def test_fr_and_en_phraseology_hardened_invariants():
         assert not re.search(r'\b(flight level [\w ]+) correction \1\b', txt)
         if meta['lang'] == 'en':
             assert txt.isascii(), f'Non-ASCII EN transcript: {txt}'
-            assert not ('decimal' in txt and re.search(r'decimal[\w ]*(double|triple)', txt))
+            assert not ('decimal' in txt and re.search(r'\bdecimal(?: \w+){0,2} (double|triple)\b', txt))
             assert not ('taxi to holding point' in txt and ('descend' in txt or 'climb' in txt or 'direct ' in txt))
             assert not re.search(r'.+\b(station calling say again callsign|two stations transmitting say again)\b', txt)
         if meta['role'] == 'atco':
@@ -489,3 +489,105 @@ def test_torch_augment_radio_augment_reproducible_and_valid():
         TA.RadioAugment(styles=(), weights=())
     with pytest.raises(ValueError):
         aug(np.zeros(0, dtype=np.float32))
+
+
+def test_radio4_crosstalk_noise_only_and_v16_effects():
+    from tsa import radio4 as R4, torch_augment as TA
+
+    rng = np.random.default_rng(123)
+    s1 = (0.12 * rng.standard_normal(16000 * 2)).astype(np.float32)
+    s2 = (0.12 * rng.standard_normal(16000 * 2)).astype(np.float32)
+
+    # Real 2-voice co-channel heterodyne crosstalk
+    ch_het = R4.Channel(style='wild', subprofile='heterodyne')
+    z_a, info_a = ch_het(s1, np.random.default_rng(5), role='pilot', interferer=s2)
+    z_b, info_b = ch_het(s1, np.random.default_rng(5), role='pilot', interferer=s2)
+    assert np.allclose(z_a, z_b) and info_a == info_b
+    assert info_a['crosstalk'] is True
+    assert np.isfinite(z_a).all() and z_a.dtype == np.float32
+
+    # VHF noise/squelch-only negative clips across all styles
+    for st in ('atco2', 'uwb', 'wild'):
+        zn, infn = R4.Channel(style=st).noise_only(2.0, np.random.default_rng(7))
+        assert zn.dtype == np.float32 and len(zn) == 32000 and np.isfinite(zn).all()
+        assert infn['noise_only'] is True and infn['style'] == st
+        assert float(np.sqrt(np.mean(zn ** 2))) > 1e-4
+
+    # Exercise voip_stream (lossy_codec + early_cut) and handheld_harsh (squelch_chatter + early_cut)
+    for sub in ('voip_stream', 'handheld_harsh'):
+        ch_s = R4.Channel(style='wild', subprofile=sub)
+        for seed in range(12):
+            z, _ = ch_s(s1, np.random.default_rng(seed), role='pilot')
+            assert z.dtype == np.float32 and len(z) > 0 and np.isfinite(z).all()
+
+    # RadioAugment noise_only + interferer forwarding
+    aug = TA.RadioAugment(styles=('wild',), weights=(1.0,), p_apply=1.0)
+    zn2, infn2 = aug.noise_only(1.5, rng=np.random.default_rng(4), return_info=True)
+    assert len(zn2) == 24000 and infn2['noise_only'] is True and np.isfinite(zn2).all()
+
+
+def test_v16_en_fr_phraseology_and_exchanges():
+    from tsa import atc_text as T, fr_gen as F
+
+    assert len(F.TTS_RESPELL) >= 100
+
+    # Paired coherent ATCO -> Pilot exchanges (EN & FR)
+    for seed in range(30):
+        (en_atco_t, en_atco_s, en_atco_m), (en_pil_t, en_pil_s, en_pil_m) = T.sample_exchange(seed)
+        assert en_atco_m['role'] == 'atco' and en_pil_m['role'] == 'pilot'
+        assert en_atco_m['callsign'] == en_pil_m['callsign']
+        assert en_atco_m['scenario'] == en_pil_m['scenario']
+        assert en_atco_t.isascii() and en_pil_t.isascii()
+        assert en_atco_s and en_pil_s
+
+        fr_atco, fr_pil = F.sample_exchange(seed)
+        assert fr_atco['role'] == 'atco' and fr_pil['role'] == 'pilot'
+        assert fr_atco['callsign'] == fr_pil['callsign']
+        assert fr_atco['scenario'] == fr_pil['scenario']
+        assert fr_atco['tts'].endswith('.') and fr_pil['tts'].endswith('.')
+
+    # Rich v1.6.0 EN features appear across sample corpus
+    en_txts = []
+    for i in range(2500):
+        txt, _, m = T.sample(T.Gen(f'v16-en-{i}'))
+        if m['lang'] == 'en':
+            en_txts.append(txt)
+    assert any('mach point' in t for t in en_txts)
+    assert any('gusting' in t for t in en_txts)
+    assert any('feet per minute or greater' in t for t in en_txts)
+    assert any(any(e in t for e in ('zero zero five', 'zero one zero', 'zero one five', 'zero three zero')) for t in en_txts)
+
+    # Rich v1.6.0 FR features appear across sample corpus
+    fr_samples = [F.sample(20000 + i) for i in range(2500)]
+    assert any('mach zéro point' in s['text'] for s in fr_samples)
+    assert any('pieds minute minimum' in s['text'] for s in fr_samples)
+    assert any(len(s['text'].split()) <= 3 for s in fr_samples)
+    assert any(s['code_switch'] is True for s in fr_samples)
+
+
+def test_generate_dataset_noise_only_ratio_and_fr_batch(tmp_path):
+    from tsa import fr_quality as Q
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    out = tmp_path / 'ds_noise'
+    s = GD.main([
+        '--out', str(out), '--num-en', '20', '--num-fr', '20',
+        '--noise-only-ratio', '0.15', '--val-ratio', '0.2', '--dry-run',
+    ])
+    assert s['noise_records'] == 6
+    assert s['total_planned'] == 46
+    assert s['speaker_overlap'] == 0
+    recs = json.loads((out / 'plan.json').read_text(encoding='utf-8'))
+    noise_recs = [r for r in recs if r['role'] == 'noise']
+    assert len(noise_recs) == 6
+    assert all(r['text'] == '' and r['lang'] == 'noise' for r in noise_recs)
+    GD.verify_speaker_disjoint(recs)
+
+    with pytest.raises(ValueError):
+        GD.main(['--out', str(tmp_path / 'bad_noise'), '--noise-only-ratio', '0.8', '--dry-run'])
+
+    # fr_quality batch helper edge cases (offline, no model load on empty list)
+    assert Q.asr_batch([]) == []
+    prepped = Q._prep_wav(np.ones(1000, dtype=np.float32))
+    assert len(prepped) == 9000 and abs(float(np.abs(prepped).max()) - 0.9) < 1e-4

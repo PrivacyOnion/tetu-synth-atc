@@ -603,6 +603,9 @@ class Gen:
 
     def speed(self, lang, swiss):
         r = self.r
+        if lang == 'en' and r.random() < 0.14:
+            m = r.choice(['74', '76', '78', '80', '82'])
+            return [('mach', 'en', 'mach'), ('point', 'en', 'point')] + self.digits(m, 'en', allow_group=False, allow_double=False)
         v = r.choice(range(140, 290, 10))
         if lang == 'fr':
             if r.random() < 0.5:
@@ -622,11 +625,17 @@ class Gen:
             mhz = r.randint(119, 135)
         else:
             mhz = r.randint(118, 136)
-        k = r.choice(['000', '050', '100', '125', '150', '175', '200', '250', '275', '300', '325', '350', '400', '450', '500',
-                      '525', '550', '600', '625', '650', '700', '725', '750', '800', '805', '815', '825', '850', '900', '950', '975'])
-        k2 = k.rstrip('0') if r.random() < 0.6 else k
-        if not k2:
-            k2 = '0'
+        # Include mandatory European 8.33 kHz channel spacing (~35%) alongside 25 kHz channels
+        if r.random() < 0.35:
+            k2 = r.choice(['005', '010', '015', '030', '035', '040', '055', '060', '080', '105', '115',
+                           '130', '155', '180', '205', '230', '255', '280', '305', '330', '405', '530',
+                           '605', '780', '805', '880', '905'])
+        else:
+            k = r.choice(['000', '050', '100', '125', '150', '175', '200', '250', '275', '300', '325', '350', '400', '450', '500',
+                          '525', '550', '600', '625', '650', '700', '725', '750', '800', '825', '850', '900', '950', '975'])
+            k2 = k.rstrip('0') if r.random() < 0.6 else k
+            if not k2:
+                k2 = '0'
         if lang == 'fr':
             dec = r.choice(['décimale', 'décimale', 'décimal', 'virgule'])
             if r.random() < 0.5:
@@ -680,6 +689,10 @@ class Gen:
         out += [(en_num(k) if r.random() < 0.6 or k < 10 else ' '.join(EN_DIG[int(c)] for c in str(k)), 'en', None)]
         out[-1] = (out[-1][0], 'en', out[-1][0])
         out += [('knots', 'en', 'knots')]
+        if k > 12 and r.random() < 0.25:
+            g = k + r.randint(8, 15)
+            gs = en_num(g) if r.random() < 0.6 else ' '.join(EN_DIG[int(c)] for c in str(g))
+            out += [('gusting', 'en', 'gusting'), (gs, 'en', gs), ('knots', 'en', 'knots')]
         return out
 
     def rwy(self, sc, lang):
@@ -1009,7 +1022,8 @@ class Gen:
                 f2, v2 = self.fl('en', swiss)
                 while v2 == v1:
                     f2, v2 = self.fl('en', swiss)
-                u.w('climb').extend(f1).w('correction').extend(f2)
+                sep = r.choice(['correction', 'correction', 'disregard maintain'])
+                u.w('climb').extend(f1).w(sep).extend(f2)
             elif mode == 'blocked':
                 u.toks.clear()
                 u.w(r.choice(['blocked say again', 'two stations transmitting say again', 'station calling say again callsign']))
@@ -1031,7 +1045,12 @@ class Gen:
                 u.extend(t)
             else:
                 u.w(r.choice(['climbing', 'climb', 'climb to']) if rb else r.choice(['climb', 'climb to', 'climb and maintain', 'continue climb']))
+                if not rb and r.random() < 0.04:
+                    u.w(r.choice(['uh', 'er']))
                 u.extend(self.fl('en', swiss)[0] if r.random() < 0.8 else self.altitude('en', swiss)[0])
+                if not rb and r.random() < 0.15:
+                    u.brk().w(r.choice(['rate one thousand five hundred feet per minute or greater',
+                                        'rate two thousand feet per minute or greater', 'expedite climb']))
         elif kind == 'descend':
             if fr:
                 u.w(r.choice(['descendons', 'on descend', 'descente']) if rb else r.choice(['descendez', 'descendez et maintenez', 'poursuivez la descente', 'descendez vers']))
@@ -1189,6 +1208,57 @@ def sample(gen):
     u, meta = gen.build()
     text = ' '.join(u.transcript().split())
     return text, u.segments(), meta
+
+
+def sample_exchange(seed):
+    """Generate a coherent paired (atco, pilot_readback) English ATC exchange on the same callsign & clearance."""
+    g = Gen(f'exch-{seed}')
+    r = g.r
+    sc = r.choices(SCENARIOS, weights=[s['w'] * max(1 - s['fr'], 0.35) for s in SCENARIOS])[0]
+    cs = g.callsign(sc, 'any')
+    swiss = sc['swiss'] and r.random() < 0.75
+    kind = r.choice(['climb', 'descend', 'heading', 'direct', 'speed', 'qnh', 'squawk', 'contact'])
+    u_atco, u_pilot = Utt('en'), Utt('en')
+    g._cs(u_atco, cs, 'en'); u_atco.brk()
+    if kind == 'climb':
+        fl_toks, _ = g.fl('en', swiss)
+        u_atco.w('climb and maintain').extend(fl_toks)
+        u_pilot.w('climbing').extend(fl_toks).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'descend':
+        fl_toks, _ = g.fl('en', swiss)
+        u_atco.w('descend').extend(fl_toks)
+        u_pilot.w('descending').extend(fl_toks).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'heading':
+        side = r.choice(['left', 'right'])
+        hdg, _ = g.heading('en')
+        u_atco.w(f'turn {side} heading').extend(hdg)
+        u_pilot.w(f'{side} heading').extend(hdg).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'direct':
+        w = g.wpt(sc)
+        u_atco.w('proceed direct').w(w)
+        u_pilot.w('direct').w(w).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'speed':
+        sp = g.speed('en', swiss)
+        u_atco.w('maintain').extend(sp)
+        u_pilot.w('maintaining').extend(sp).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'qnh':
+        qt = g.qnh('en', swiss)
+        u_atco.extend(qt)
+        u_pilot.extend(qt).brk(); g._cs(u_pilot, cs, 'en')
+    elif kind == 'squawk':
+        sq = g.squawk('en')
+        u_atco.extend(sq)
+        u_pilot.extend(sq).brk(); g._cs(u_pilot, cs, 'en')
+    else:
+        key = r.choice(['twr', 'app', 'ctl', 'gnd'])
+        fq = g.freq('en', swiss, unit=key)
+        u_atco.w('contact').extend(g.facility(sc, key, 'en')).extend(fq)
+        u_pilot.extend(fq).brk(); g._cs(u_pilot, cs, 'en')
+    shared = dict(scenario=sc['name'], lang='en', kind=kind, callsign=cs['text'], cs_home=cs['home'], cs_kind=cs['kind'])
+    return (
+        (' '.join(u_atco.transcript().split()), u_atco.segments(), dict(shared, role='atco')),
+        (' '.join(u_pilot.transcript().split()), u_pilot.segments(), dict(shared, role='pilot')),
+    )
 
 
 if __name__ == '__main__':

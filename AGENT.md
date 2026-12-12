@@ -20,25 +20,25 @@
 
 ## Architecture Map
 1. **Phraseology**
-   - `tsa/atc_text.py`: English ICAO grammar, callsigns, 47 real European/francophone airport scenarios (513 unique waypoints + procedural 5-letter fixes), 76 airlines, per-segment code-switching (`Utt.segments()`), and special-case exchanges.
-   - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 82-entry `TTS_RESPELL`, `<= 2` TTS commas, 27 francophone airports, procedural 5-letter fixes, special cases).
+   - `tsa/atc_text.py`: English ICAO grammar, callsigns, 47 real European/francophone airport scenarios (513 unique waypoints + procedural 5-letter fixes), 76 airlines, 8.33 kHz spacing, Mach speeds, gusts, climb rates, per-segment code-switching (`Utt.segments()`), paired `sample_exchange()`, and special-case exchanges.
+   - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 101-entry `TTS_RESPELL`, `<= 2` TTS commas, 27 francophone airports, procedural 5-letter fixes, 8.33 kHz, Mach speeds, short 1–3 word turns, `code_switch` tagging, paired `sample_exchange()`, special cases).
    - `scripts/audit_text_fr.py` & `scripts/audit_text_en.py`: automated bilingual invariant checks (`--strict` exits 1 on violations).
 2. **Voices & Phonological Transfer**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).
    - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 222 clean screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`, 320 unique speakers across all 15/15 shards, 72 F / 150 M, bounded `art_rate <= 9.0`, `t20 <= 85 ms`).
    - `tsa/fr_post.py`: `pyworld` DIO + centroid trimming, truncation detection, unvoiced breath replacement (50–200 ms pauses at `-70 dBFS`), `ffmpeg atempo` syllable-rate pacing.
-   - `tsa/fr_quality.py`: offline French ASR (`bofenghuang/asr-wav2vec2-ctc-french`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
+   - `tsa/fr_quality.py`: offline GPU/CPU-batched French ASR (`bofenghuang/asr-wav2vec2-ctc-french`, `asr_batch()`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
 3. **Physical VHF AM Radio Channel**
-   - `tsa/radio4.py` + `tsa/torch_augment.py`: `Channel(style)(y, rng, role) -> (z, info)` for `atco2`, `uwb`, and `wild`, plus on-the-fly PyTorch/HF `RadioAugment` and `ATCRadioCollator`.
+   - `tsa/radio4.py` + `tsa/torch_augment.py`: `Channel(style)(y, rng, role, interferer=None) -> (z, info)` for `atco2`, `uwb`, and `wild` (incl. lossy VoIP codec, early PTT cut-offs, `squelch_chatter`, real 2-voice `heterodyne` crosstalk, and `noise_only()` VHF negatives), plus on-the-fly PyTorch/HF `RadioAugment` and `ATCRadioCollator`.
    - `tsa/atc_metrics.py`, `scripts/eval_asr.py`, `scripts/train_asr_benchmark.py`: aviation-domain ASR evaluation (WER, CER, Digit WER, Callsign Exact/F1) and end-to-end fine-tuning ablation harness.
-   - `scripts/generate_dataset.py`: production bilingual CLI with strictly speaker-disjoint `train/val` splits, resumable JSONL, strict PER gate, and Parquet export.
+   - `scripts/generate_dataset.py`: production bilingual CLI with strictly speaker-disjoint `train/val` splits, `--noise-only-ratio`, resumable JSONL, GPU-batched strict PER gate, and Parquet export.
    - Stages: PTT-gated cockpit/room scene → boom mic + LTAS-calibrated `voice_eq` + feed-forward ALC + asymmetric `tanh`/hard clip + TX filter → AM carrier modulation + key ramps + fading + RF AWGN (CNR) → SDR/narrow IF + envelope detector + carrier-driven AGC + coupling high-pass + squelch + 50 Hz hum → 16 kHz peak-normalized (ATCO2) or 511-tap Kaiser FIR 8 kHz + G.711 A-law (UWB).
 4. **Calibration & Lots**
    - `scripts/difficulty.py STYLE [json_overrides] [draws]`: neutral listener (`wav2vec2` fine-tuned on ATCOSIM only) + DNSMOS on 140-voice English bank.
-   - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
+   - `scripts/ltas_check.py STYLE [json_overrides] [--lang en|fr]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic (supports EN `enbank` & FR `frbank` via `scripts/gen_fr_bank.py`).
    - `scripts/run_lot.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v1.5.0`)
+## Current State (`v1.6.0`)
 - **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
 - **LTAS alignment (verified on Kaggle CPU)**: `0.45 dB` mean error (ATCO2) and `0.96 dB` (UWB) via `voice_eq`.
 - **Neutral listener calibration (140 EN voices × 2 draws)**:

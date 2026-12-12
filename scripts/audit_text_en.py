@@ -55,7 +55,7 @@ while len(samples) < N:
         flag('dangling level/passing', txt)
     if 'free speed speed' in txt or 'runway vacated runway' in txt:
         flag('contradictory or duplicate phrase', txt)
-    if 'decimal' in txt and re.search(r'decimal[\w ]*(double|triple)', txt):
+    if 'decimal' in txt and re.search(r'\bdecimal(?: \w+){0,2} (double|triple)\b', txt):
         flag('double/triple inside VHF frequency', txt)
     if 'taxi to holding point' in txt and ('descend' in txt or 'climb' in txt or 'direct ' in txt):
         flag('airborne clearance appended to taxi', txt)

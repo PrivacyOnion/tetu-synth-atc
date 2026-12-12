@@ -163,7 +163,10 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     'cityhopper': 'Siti Opeur', 'virgin': 'Veurdjine', 'american': 'Américanne', 'singapore': 'Singapour',
     'icelandair': 'Aïcelande Air', 'discover': 'Discoveur', 'sunexpress': 'Seune Express',
     'swift': 'Souift', 'time air': 'Taïme Air', 'itarrow': 'Itaro', 'pegasus': 'Pégazusse',
-    'croatia': 'Croachia', 'logan': 'Logane',
+    'croatia': 'Croachia', 'logan': 'Logane', 'finnair': 'Finère', 'transat': 'Tranzate',
+    'air baltic': 'Air Baltique', 'transavia': 'Tranzavia', 'condor': 'Kondor', 'luxair': 'Luxère',
+    'dolomiti': 'Dolomiti', 'tarom': 'Tarome', 'bel avia': 'Bèl Avia', 'eurotrans': 'Eurotrance',
+    'chalair': 'Chalère', 'tunair': 'Tounère', 'air serbia': 'Air Serbie', 'lot': 'Lotte',
     # alphabet as French crews say it
     'alfa': 'Alpha', 'charlie': 'Charli', 'echo': 'Écho', 'hotel': 'Hôtel', 'juliett': 'Juliette', 'mike': 'Maïk',
     'november': 'Novembeur', 'quebec': 'Québec', 'romeo': 'Roméo', 'uniform': 'Uniforme', 'whiskey': 'Ouiski',
@@ -171,6 +174,7 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     # acronyms and loan words
     'qnh': 'Q N H', 'ils': 'I L S', 'rnp': 'R N P', 'atr': 'A T R', 'vor': 'VOR', 'squawk': 'Skouok', 'ok': 'okay',
     'localizer': 'localaïzeur', 'standby': 'stèndbaï', 'piper': 'païpeur',
+    'pushback': 'pouchebak', 'roger': 'rodjeur', 'cleared': 'klird', 'slot': 'slote', 'mach': 'mak',
 }
 DEST_FR = {
     'algiers': 'alger', 'athens': 'athènes', 'barcelona': 'barcelone', 'basel': 'bâle', 'bern': 'berne',
@@ -205,7 +209,12 @@ def rwy_code(sc, r):
     return d + side
 
 
-FREQ_K = ['0', '5', '7', '2', '35', '25', '45', '05', '75', '225', '275', '805', '125', '050', '375', '1', '3', '4', '6', '8', '9']
+FREQ_K = [
+    '0', '5', '7', '2', '35', '25', '45', '05', '75', '225', '275', '805', '125', '050', '375', '1', '3', '4', '6', '8', '9',
+    # Mandatory European 8.33 kHz channel endings
+    '005', '010', '015', '030', '035', '040', '055', '060', '080', '105', '115', '130', '155', '180', '205', '230',
+    '255', '280', '305', '330', '405', '530', '605', '780', '880', '905',
+]
 
 
 def unit_freq(key, r):
@@ -320,9 +329,11 @@ class FrGen:
 
         if kind == 'climb':
             if role == 'atco':
-                m.add(c, r.choice(['montez', 'montez', 'poursuivez la montée']) + ' ' + N.level(fl))
-                if r.random() < 0.25:
-                    m.add(r.choice([f'soyez stable avant {T.sample_wpt(sc, r, p_synth=0.18)}', 'expédiez la montée', 'vitesse libre']))
+                hes = 'euh ' if r.random() < 0.04 else ''
+                m.add(c, hes + r.choice(['montez', 'montez', 'poursuivez la montée']) + ' ' + N.level(fl))
+                if r.random() < 0.30:
+                    m.add(r.choice([f'soyez stable avant {T.sample_wpt(sc, r, p_synth=0.18)}', 'expédiez la montée',
+                                    'vitesse libre', 'taux deux mille pieds minute minimum']))
             else:
                 m.add(r.choice(['je monte', 'on monte', 'montons', 'je monte et maintiens']) + ' ' + N.level(fl), c)
         elif kind == 'descend':
@@ -355,14 +366,21 @@ class FrGen:
                 else:
                     m.add(r.choice(['direct', 'je procède direct', 'directe']) + ' ' + wpt, c)
         elif kind == 'speed':
-            v = r.choice(range(80, 150, 10)) if ga else r.choice(range(160, 300, 10))
-            if role == 'atco':
-                m.add(c, r.choice([f'réduisez vitesse {N.speed(v)}', f'maintenez {N.speed(v)}', f'vitesse {N.speed(v)}']))
-                if r.random() < 0.4:
-                    m.add(r.choice(['pour séquencement', f"jusqu'à {N.n(r.choice([4, 5, 6, 8, 10]))} nautiques",
-                                    "jusqu'à l'établissement", 'ou plus', 'ou moins']))
+            if (not ga) and r.random() < 0.14:
+                md = r.choice(['sept quatre', 'sept six', 'sept huit', 'huit zéro', 'huit deux'])
+                if role == 'atco':
+                    m.add(c, f'maintenez mach zéro point {md}')
+                else:
+                    m.add(f'mach zéro point {md}', c)
             else:
-                m.add(r.choice([f'je réduis {N.speed(v)}', f'{N.speed(v)}', f'on maintient {N.speed(v)}']), c)
+                v = r.choice(range(80, 150, 10)) if ga else r.choice(range(160, 300, 10))
+                if role == 'atco':
+                    m.add(c, r.choice([f'réduisez vitesse {N.speed(v)}', f'maintenez {N.speed(v)}', f'vitesse {N.speed(v)}']))
+                    if r.random() < 0.4:
+                        m.add(r.choice(['pour séquencement', f"jusqu'à {N.n(r.choice([4, 5, 6, 8, 10]))} nautiques",
+                                        "jusqu'à l'établissement", 'ou plus', 'ou moins']))
+                else:
+                    m.add(r.choice([f'je réduis {N.speed(v)}', f'{N.speed(v)}', f'on maintient {N.speed(v)}']), c)
         elif kind == 'contact':
             key = r.choices(['twr', 'app', 'ctl', 'gnd', 'dep'], weights=[25, 25, 25, 12, 13])[0]
             if key not in sc['fac']:
@@ -517,22 +535,83 @@ class FrGen:
                     'minimum carburant demandons approche directe',
                     'demande priorité approche',
                 ]), c)
-        else:  # misc short exchanges
+        else:  # misc short exchanges (includes realistic 1-3 word callsign-less turns & aviation franglais)
             if role == 'atco':
-                m.add(c, r.choice(['confirmez niveau', 'rappelez prêt', 'répétez', 'restez à l\'écoute', 'attendez', 'reçu',
-                                   'confirmez votre cap', 'vous êtes numéro deux', 'rappelez en finale', 'vous êtes numéro un',
-                                   f'{N.qnh(q)}', 'service radar terminé', 'pas de retard prévu']))
+                if r.random() < 0.25:
+                    m.add(r.choice(['reçu', 'répétez', 'attendez', 'standby', 'roger', 'pushback approuvé']))
+                else:
+                    m.add(c, r.choice(['confirmez niveau', 'rappelez prêt', 'répétez', 'restez à l\'écoute', 'attendez', 'reçu',
+                                       'confirmez votre cap', 'vous êtes numéro deux', 'rappelez en finale', 'vous êtes numéro un',
+                                       f'{N.qnh(q)}', 'service radar terminé', 'pas de retard prévu', 'pushback approuvé',
+                                       'slot respecté']))
             else:
-                m.add(r.choice(['reçu', 'bien reçu', 'affirm', 'négatif', 'prêt au départ', 'prêt', 'on rappelle en finale',
-                                'je rappelle prêt', 'en vent arrière', 'en finale', 'standby', 'merci au revoir', 'je répète']), c)
+                if r.random() < 0.30:
+                    m.add(r.choice(['reçu', 'bien reçu', 'affirm', 'négatif', 'standby', 'roger', 'merci au revoir', 'piste dégagée']))
+                else:
+                    m.add(r.choice(['reçu', 'bien reçu', 'affirm', 'négatif', 'prêt au départ', 'prêt', 'on rappelle en finale',
+                                    'je rappelle prêt', 'en vent arrière', 'en finale', 'standby', 'merci au revoir', 'je répète',
+                                    'prêt pushback', 'roger merci']), c)
         text = m.transcript()
         tts = m.tts(r, p_comma=0.5)
+        en_loans = {'standby', 'pushback', 'roger', 'cleared', 'slot', 'squawk', 'localizer', 'mach'}
+        has_cs = bool(set(text.split()) & en_loans)
         return dict(text=text, tts=tts, lang='fr', role=role, kind=kind, scenario=sc['name'], callsign=cs['first'],
-                    cs_kind=cs['kind'], cs_home=cs['home'], swiss_numbers=swiss, code_switch=False)
+                    cs_kind=cs['kind'], cs_home=cs['home'], swiss_numbers=swiss, code_switch=has_cs)
 
 
 def sample(seed):
     return FrGen(seed).sample()
+
+
+def sample_exchange(seed):
+    """Generate a coherent paired (atco, pilot_readback) French ATC exchange on the same callsign & clearance."""
+    g = FrGen(f'exch-{seed}')
+    r = g.r
+    sc = r.choices(SC, weights=[s['w'] * s['fr'] for s in SC])[0]
+    swiss = sc['country'] == 'ch' and r.random() < 0.75
+    N = Num(r, swiss, huitante=(sc['name'] == 'LSGS' and r.random() < 0.5))
+    cs = g.callsign(sc, N)
+    c = cs['later']
+    ga = cs['kind'] in ('ga', 'heli')
+    kind = r.choice(['climb', 'descend', 'heading', 'direct', 'qnh', 'squawk', 'contact'])
+    m_a, m_p = Msg(), Msg()
+    if kind == 'climb':
+        fl = r.choice([60, 80, 100]) if ga else r.randrange(90, 380, 10)
+        m_a.add(c, f'montez {N.level(fl)}')
+        m_p.add(f'je monte {N.level(fl)}', c)
+    elif kind == 'descend':
+        fl = r.choice([50, 70, 90]) if ga else r.randrange(60, 260, 10)
+        m_a.add(c, f'descendez {N.level(fl)}')
+        m_p.add(f'je descends {N.level(fl)}', c)
+    elif kind == 'heading':
+        side = r.choice(['gauche', 'droite'])
+        h = r.randrange(10, 361, 5)
+        m_a.add(c, f'tournez à {side} {N.heading(h)}')
+        m_p.add(f'à {side} {N.heading(h)}', c)
+    elif kind == 'direct':
+        w = T.sample_wpt(sc, r, p_synth=0.18)
+        m_a.add(c, f'procédez direct {w}')
+        m_p.add(f'direct {w}', c)
+    elif kind == 'qnh':
+        q = r.randint(990, 1032)
+        m_a.add(c, N.qnh(q))
+        m_p.add(N.qnh(q), c)
+    elif kind == 'squawk':
+        code = ''.join(str(r.randint(0, 7)) for _ in range(4))
+        m_a.add(c, f'transpondeur {N.squawk(code)}')
+        m_p.add(f'transpondeur {N.squawk(code)}', c)
+    else:
+        key = r.choice([k for k in ('twr', 'app', 'ctl', 'gnd') if k in sc['fac']])
+        f = N.freq(*unit_freq(key, r))
+        fac_name = sc['fac'][key][1]
+        m_a.add(c, f'contactez {fac_name} {f}')
+        m_p.add(f'{fac_name} {f}', c)
+    shared = dict(lang='fr', kind=kind, scenario=sc['name'], callsign=cs['first'],
+                  cs_kind=cs['kind'], cs_home=cs['home'], swiss_numbers=swiss)
+    return (
+        dict(shared, role='atco', text=m_a.transcript(), tts=m_a.tts(r, p_comma=0.5)),
+        dict(shared, role='pilot', text=m_p.transcript(), tts=m_p.tts(r, p_comma=0.5)),
+    )
 
 
 if __name__ == '__main__':

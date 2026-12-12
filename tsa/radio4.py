@@ -12,11 +12,14 @@ talker scene (cockpit / room noise, only while the PTT is pressed)
  -> recorder: ATCO2-like SDR feed at 16 kHz, or UWB-like tower recorder at 8 kHz
 No convolution EQ, no codecs, no looped noise snippets, no random effect cocktail.
 """
+import shutil
+import subprocess
 import numpy as np
 from scipy.signal import butter, sosfilt, lfilter, resample_poly
 import soxr
 
 FS = 16000
+_FFMPEG_BIN = shutil.which('ffmpeg')
 
 
 def _sos(kind, f, order):
@@ -155,6 +158,7 @@ WILD_SUBPROFILES = {
         alaw=0.35, mulaw=0.45, tx_lp=(2700, 3800), rx_lp_narrow=(2700, 3800), couple_hz=((0.5, 1.0, 20), (30, 90)),
         rx_lp=True, peak_norm=0.4, rms=(-22.0, 4.5), sr8k=0.5, hum=(0.35, -36, -12), hum_hz=(50.0, 60.0),
         bad=0.2, bad_cnr=(8, 16), bad_drive=(1.5, 2.4), scene_shift=-2.0,
+        lossy_codec=0.45, early_cut=0.12,
         voice_eq=(('pk', 500, 0.5, 2.0, 1.0), ('hs', 2000, -3.5, 2.5, 0)),
     ),
     # Handheld transceiver / weak distant aircraft / harsh mic overdrive
@@ -166,6 +170,7 @@ WILD_SUBPROFILES = {
         alaw=0.4, mulaw=0.2, tx_lp=(2400, 3100), rx_lp_narrow=(2300, 3000), couple_hz=((0.4, 2.0, 25), (45, 140)),
         rx_lp=True, peak_norm=0.5, rms=(-20.0, 5.0), sr8k=0.65, hum=(0.2, -32, -10), hum_hz=(50.0, 60.0),
         bad=0.55, bad_cnr=(5, 13), bad_drive=(1.8, 3.0), scene_shift=-4.5, drive_mul=1.8, clip_p=0.75,
+        squelch_chatter=0.35, early_cut=0.15,
         voice_eq=(('pk', 1300, 3.5, 2.0, 1.1), ('hs', 2400, -6.5, 2.0, 0)),
     ),
     # Stepped-on / double transmission with physical RF co-channel heterodyne beat whistle
@@ -227,6 +232,45 @@ def _mulaw(y, mu=255.0):
     return np.sign(y) * ex
 
 
+def _lossy_codec(y, rng):
+    """Encode/decode through real low-bitrate LiveATC/VoIP lossy codecs (MP3 or Opus) via ffmpeg.
+
+    Returns (audio, codec_label) or (y, None) gracefully if ffmpeg/codec is unavailable.
+    """
+    if not _FFMPEG_BIN or len(y) < 1600:
+        return y, None
+    kind = 'mp3' if rng.random() < 0.65 else 'opus'
+    br = str(rng.choice(['16k', '24k', '32k'] if kind == 'mp3' else ['12k', '16k', '24k']))
+    pcm = (np.clip(y, -1.0, 1.0) * 32767).astype('<i2').tobytes()
+    enc_cmd = (
+        [_FFMPEG_BIN, '-loglevel', 'error', '-f', 's16le', '-ar', str(FS), '-ac', '1', '-i', 'pipe:0',
+         '-c:a', 'libmp3lame', '-b:a', br, '-f', 'mp3', 'pipe:1']
+        if kind == 'mp3' else
+        [_FFMPEG_BIN, '-loglevel', 'error', '-f', 's16le', '-ar', str(FS), '-ac', '1', '-i', 'pipe:0',
+         '-c:a', 'libopus', '-b:a', br, '-application', 'voip', '-f', 'ogg', 'pipe:1']
+    )
+    dec_fmt = 'mp3' if kind == 'mp3' else 'ogg'
+    try:
+        p1 = subprocess.run(enc_cmd, input=pcm, capture_output=True, timeout=15)
+        if p1.returncode != 0 or not p1.stdout:
+            return y, None
+        p2 = subprocess.run(
+            [_FFMPEG_BIN, '-loglevel', 'error', '-f', dec_fmt, '-i', 'pipe:0',
+             '-f', 's16le', '-ar', str(FS), '-ac', '1', 'pipe:1'],
+            input=p1.stdout, capture_output=True, timeout=15,
+        )
+        if p2.returncode != 0 or not p2.stdout:
+            return y, None
+        out = np.frombuffer(p2.stdout, dtype='<i2').astype(np.float64) / 32767.0
+        if len(out) >= len(y):
+            out = out[:len(y)]
+        else:
+            out = np.pad(out, (0, len(y) - len(out)))
+        return out, f'{kind}_{br}'
+    except Exception:
+        return y, None
+
+
 class Channel:
     def __init__(self, style='atco2', tilt=None, subprofile=None):
         self.style = style
@@ -245,7 +289,41 @@ class Channel:
         pick = names[int(rng.choice(len(names), p=w))]
         return WILD_SUBPROFILES[pick], pick
 
-    def __call__(self, speech, rng, role='pilot'):
+    def noise_only(self, dur_s, rng):
+        """Generate realistic VHF radio noise / squelch-burst negative clip (zero speech, text='')."""
+        P, sub = self._pick_params(rng)
+        n = max(1600, int(float(dur_s) * FS))
+        info = {'style': self.style, 'noise_only': True}
+        if sub is not None:
+            info['subprofile'] = sub
+        # Brief carrier squelch open/close burst + receiver RF hiss + coupling thump
+        b_len = int(rng.uniform(0.12, min(0.8, dur_s * 0.7)) * FS)
+        b0 = int(rng.uniform(0, max(1, n - b_len)))
+        b1 = min(n, b0 + b_len)
+        car = np.zeros(n, dtype=np.float64)
+        if rng.random() < 0.7:
+            car[b0:b1] = 1.0
+        cnr = rng.uniform(6.0, 24.0)
+        sigma = 10 ** (-cnr / 20) / np.sqrt(2)
+        r = car + sigma * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+        if rng.random() >= P['sdr']:
+            sos = _sos('low', rng.uniform(*P['if_narrow']), 4)
+            r = sosfilt(sos, r.real) + 1j * sosfilt(sos, r.imag)
+        det = np.abs(r)
+        y = lfilter([1, -1], [1, -np.exp(-2 * np.pi * rng.uniform(10, 60) / FS)], det)
+        if rng.random() < P['squelch']:
+            gate = np.zeros(n, dtype=np.float64)
+            tail = int(rng.uniform(*P['sq_tail']) * FS)
+            gate[b0:min(n, b1 + tail)] = 1.0
+            k_sq = min(48, n)
+            w_sq = np.hanning(k_sq)
+            gate = np.convolve(gate, w_sq / (w_sq.sum() + 1e-12), mode='same')[:n]
+            y = y * gate
+        y = y / (np.abs(y).max() + 1e-9) * 10 ** (rng.uniform(-34, -18) / 20)
+        y = y + rng.standard_normal(n) * 10 ** (rng.uniform(-76, -62) / 20)
+        return np.clip(y, -0.98, 0.98).astype(np.float32), info
+
+    def __call__(self, speech, rng, role='pilot', interferer=None):
         P, sub = self._pick_params(rng)
         info = {'style': self.style}
         if sub is not None:
@@ -271,6 +349,10 @@ class Channel:
             late = int(rng.uniform(0.03, 0.15) * FS)
             on0 = min(s0 + late, s0 + n_sp // 4)
             info['late_key_ms'] = int((on0 - s0) / FS * 1000)
+        if rng.random() < P.get('early_cut', 0.0) and n_sp > int(0.4 * FS):  # premature PTT release near end
+            early = int(rng.uniform(0.03, 0.09) * FS)
+            on1 = max(s0 + n_sp - min(early, n_sp // 6), on0 + 160)
+            info['early_cut_ms'] = int((s0 + n_sp - on1) / FS * 1000)
         info.update(pre=round(pre, 3), key_lead=round(key_lead, 3), key_tail=round(key_tail, 3), post=round(post, 3))
         # ---------------- talker: voice + background, only while the PTT is pressed
         mic = np.zeros(N)
@@ -369,7 +451,7 @@ class Channel:
             cnr = rng.uniform(*P.get('bad_cnr', (12, 20)))
         sigma = 10 ** (-cnr / 20) / np.sqrt(2)
         r = env + sigma * (rng.standard_normal(N) + 1j * rng.standard_normal(N))
-        # Physical co-channel heterodyne (stepped-on double transmission): interfering carrier beats in AM envelope
+        # Physical co-channel heterodyne (stepped-on double transmission): interfering carrier (+ optional 2nd voice)
         if rng.random() < P.get('heterodyne', 0.0) and (on1 - on0) > int(0.3 * FS):
             hlen = int(rng.uniform(0.20, 0.65) * (on1 - on0))
             h0 = int(rng.uniform(on0, max(on0 + 1, on1 - hlen)))
@@ -382,7 +464,20 @@ class Channel:
             ramp = np.minimum(1.0, np.arange(hl) / max(1, int(0.015 * FS))) * np.minimum(
                 1.0, (hl - np.arange(hl)) / max(1, int(0.015 * FS))
             )
-            r[h0:h1] += amp * ramp * np.exp(1j * ph)
+            int_env = 1.0
+            if interferer is not None and len(interferer) > 400:
+                xi = np.asarray(interferer, dtype=np.float64)
+                if len(xi) < hl:
+                    xi = np.tile(xi, int(np.ceil(hl / len(xi))))[:hl]
+                else:
+                    off = int(rng.integers(0, len(xi) - hl + 1))
+                    xi = xi[off:off + hl]
+                xi = sosfilt(_sos('band', (300, 3200), 2), xi)
+                xi = xi / (np.percentile(np.abs(xi), 99.5) + 1e-9)
+                int_env = np.maximum(1.0 + rng.uniform(0.55, 0.90) * xi, 0.0)
+                amp = min(amp, rng.uniform(0.22, 0.48))  # keep primary voice dominant for clean label
+                info['crosstalk'] = True
+            r[h0:h1] += amp * ramp * int_env * np.exp(1j * ph)
             info['heterodyne_hz'] = round(f_beat, 1)
         info['cnr'] = round(cnr, 1)
         # ---------------- receiver
@@ -419,13 +514,20 @@ class Channel:
             lf = sosfilt(_sos('low', rng.uniform(120, 250), 2), _colored(N, rng, -3))
             y = y + lf / (np.std(lf) + 1e-12) * np.std(y[s0:s0 + n_sp]) * 10 ** (-rng.uniform(29, 39) / 20)
             info['rx_lf'] = True
-        # squelch: opens with the carrier, closes after a short noise tail
+        # squelch: opens with the carrier, closes after a short noise tail (+ optional weak-carrier chatter)
         if rng.random() < P['squelch']:
             gate = np.ones(N)
             tail = int(rng.uniform(*P['sq_tail']) * FS)
             gate[on1 + tail:] = 0
             if rng.random() < P['mute_pre']:
                 gate[:max(0, on0 + int(rng.uniform(0.005, 0.03) * FS))] = 0
+            if bad and rng.random() < P.get('squelch_chatter', 0.0) and (on1 - on0) > int(0.5 * FS):
+                n_drops = int(rng.choice([1, 2, 3]))
+                for _ in range(n_drops):
+                    dl = int(rng.uniform(0.025, 0.065) * FS)
+                    d0 = int(rng.uniform(on0 + 800, max(on0 + 801, on1 - dl - 400)))
+                    gate[d0:min(on1, d0 + dl)] = 0.0
+                info['squelch_chatter'] = n_drops
             k_sq = min(48, N)
             if k_sq >= 3:
                 w_sq = np.hanning(k_sq)
@@ -478,5 +580,9 @@ class Channel:
             elif mulaw:
                 y = _mulaw(y)
                 info['recorder'] = 'g711u'
+        if rng.random() < P.get('lossy_codec', 0.0):
+            y, cname = _lossy_codec(y, rng)
+            if cname is not None:
+                info['codec'] = cname
         info['speech_span'] = (round(s0 / FS, 3), round((s0 + n_sp) / FS, 3))
         return y.astype(np.float32), info
