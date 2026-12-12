@@ -5,17 +5,10 @@ Accents are produced by phonological transfer: the text is phonemized in the lan
 is L1 would realise them (rules below) and finally constrained to the phoneme inventory that the L1 voice
 was trained on. A French voice reading English phonemes therefore sounds like a French pilot speaking English.
 """
+import logging
 import os, re, json, glob, random, unicodedata
 import numpy as np
-import onnxruntime as ort
-import espeakng_loader
 
-os.environ.setdefault('ESPEAK_DATA_PATH', espeakng_loader.get_data_path())
-from phonemizer.backend.espeak.wrapper import EspeakWrapper
-EspeakWrapper.set_library(espeakng_loader.get_library_path())
-from phonemizer.backend import EspeakBackend
-from phonemizer.separator import Separator
-import logging
 logging.getLogger('phonemizer').setLevel(logging.ERROR)
 
 SEG_ESPEAK = {
@@ -23,14 +16,28 @@ SEG_ESPEAK = {
     'nl': 'nl', 'pt': 'pt', 'pl': 'pl', 'sv': 'sv', 'da': 'da', 'el': 'el', 'tr': 'tr',
 }
 _backends = {}
-_SEP = Separator(phone='', word=' ')
-
-
+_SEP = None
+_ESPEAK_BACKEND_CLS = None
 _SUPPORTED = None
+
+
+def _ensure_espeak():
+    global _ESPEAK_BACKEND_CLS, _SEP
+    if _ESPEAK_BACKEND_CLS is None:
+        import espeakng_loader
+        os.environ.setdefault('ESPEAK_DATA_PATH', espeakng_loader.get_data_path())
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+        EspeakWrapper.set_library(espeakng_loader.get_library_path())
+        from phonemizer.backend import EspeakBackend
+        from phonemizer.separator import Separator
+        _ESPEAK_BACKEND_CLS = EspeakBackend
+        _SEP = Separator(phone='', word=' ')
+    return _ESPEAK_BACKEND_CLS, _SEP
 
 
 def espeak_code(code):
     global _SUPPORTED
+    EspeakBackend, _ = _ensure_espeak()
     code = code.lower()
     if _SUPPORTED is None:
         _SUPPORTED = set(EspeakBackend.supported_languages())
@@ -48,13 +55,14 @@ def espeak_code(code):
 
 
 def phonemize(text, code):
+    EspeakBackend, sep = _ensure_espeak()
     code = espeak_code(code)
     be = _backends.get(code)
     if be is None:
         be = EspeakBackend(code, preserve_punctuation=True, with_stress=True, language_switch='remove-flags',
                            punctuation_marks=';:,.!?', logger=logging.getLogger('phonemizer'))
         _backends[code] = be
-    out = be.phonemize([text], separator=_SEP, strip=True, njobs=1)[0]
+    out = be.phonemize([text], separator=sep, strip=True, njobs=1)[0]
     return unicodedata.normalize('NFD', out)
 
 
@@ -361,6 +369,7 @@ class Voice:
 
     def load(self):
         if self.session is None:
+            import onnxruntime as ort
             so = ort.SessionOptions()
             so.intra_op_num_threads = 1
             so.inter_op_num_threads = 1

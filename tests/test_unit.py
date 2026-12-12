@@ -308,3 +308,61 @@ def test_tstretch_invalid_factor_and_generate_dataset_validation(tmp_path):
     stale.write_bytes(b'old')
     GD.main(['--out', str(ds_dir), '--num-en', '4', '--num-fr', '4', '--dry-run'])
     assert not stale.exists()
+
+
+def test_voices_accent_rules_no_r_to_t_and_zero_strength():
+    import random
+    from tsa import voices as V
+
+    sample_ipa = 'ˈɹɑːdʒɚ ˈɹʌnweɪ θɹiː'
+    # s=0.0 must never rewrite any phoneme across all 21 EN accents
+    for acc, rules in V.ACCENTS_EN.items():
+        assert V.apply_rules(sample_ipa, rules, 0.0, random.Random(0)) == sample_ipa
+    # es/tr/el/hi must tap /r/ -> ɾ, never corrupt /r/ into /t/
+    for acc in ('es', 'tr', 'el', 'hi'):
+        out = V.apply_rules(sample_ipa, V.ACCENTS_EN[acc], 1.0, random.Random(42))
+        assert 'ˈtɑː' not in out and 'ˈtʌn' not in out, f'{acc} corrupted /r/ -> /t/: {out}'
+    # FR accents at s=0.0 leave IPA intact
+    fr_ipa = 'ʁy pyst dœ'
+    for acc, rules in V.ACCENTS_FR.items():
+        assert V.apply_fr_rules(fr_ipa, rules, 0.0, random.Random(0)) == fr_ipa
+
+
+def test_gen_choose_accent_european_airports_and_ascii_fold():
+    import random
+    from tsa import atc_text as T, gen as G
+
+    # Every scenario prefix and airline home country must be covered
+    prefixes = {s['name'][:2] for s in T.SCENARIOS}
+    for pref in prefixes:
+        assert pref in G.ATCO_ACC or any(s['name'] in G.ATCO_ACC for s in T.SCENARIOS if s['name'].startswith(pref))
+    homes = {h for _, h, _ in T.AIRLINES if h != 'eu'}
+    for h in homes:
+        assert h in G.HOME_ACC, f'Missing airline home in HOME_ACC: {h}'
+
+    # Spot-check local ATCO accents (EGLL -> native UK, EDDF -> de, EHAM -> nl)
+    rng = random.Random(7)
+    egll_acc = [G.choose_accent({'lang': 'en', 'role': 'atco', 'scenario': 'EGLL'}, 'uk', rng) for _ in range(200)]
+    assert egll_acc.count('native') > 50
+    assert G.ascii_fold('vent deux cent nœuds') == 'vent deux cent noeuds'
+
+
+def test_fr_quality_wer_aliases_and_lev():
+    from tsa import fr_quality as Q
+
+    assert Q.lev(list('abc'), list('abc')) == 0
+    assert Q.lev(list('abc'), list('axc')) == 1
+    wer_val, errs, n = Q.wer('juliett whiskey hotel deux cent nœuds', 'juliette whisky hôtel deux cent noeuds')
+    assert errs == 0 and wer_val == 0.0 and n == 6
+
+
+def test_generate_dataset_plan_determinism_and_gender_balance():
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    p1 = GD.build_plan(20, 40, ['atco2', 'uwb', 'wild'], [0.4, 0.4, 0.2], val_ratio=0.2, seed=77)
+    p2 = GD.build_plan(20, 40, ['atco2', 'uwb', 'wild'], [0.4, 0.4, 0.2], val_ratio=0.2, seed=77)
+    assert p1['records'] == p2['records']
+    fr_recs = [r for r in p1['records'] if r['lang'] == 'fr']
+    genders = {p1['fr_by_spk'][r['speaker_id']][0]['gender'] for r in fr_recs}
+    assert genders == {'female', 'male'}

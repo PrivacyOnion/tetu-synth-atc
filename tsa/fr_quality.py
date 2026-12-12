@@ -9,21 +9,20 @@ mos(x16k)            -> DNSMOS P.835 (sig, bak, ovrl)
 """
 import os, re, unicodedata
 import numpy as np
-os.environ.setdefault('HF_HUB_OFFLINE', '1'); os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
-import torch
-torch.set_num_threads(2)
 try:
-    from . import audit_audio as A          # sets the espeak library
     from . import metrics4 as M
 except ImportError:
-    import audit_audio as A          # sets the espeak library
     import metrics4 as M
 
 _ASR = {}
 
 
 def asr(x):
+    import torch
     if not _ASR:
+        os.environ.setdefault('HF_HUB_OFFLINE', '1')
+        os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+        torch.set_num_threads(2)
         from transformers import Wav2Vec2Processor, AutoModelForCTC
         FR_ID = 'bofenghuang/asr-wav2vec2-ctc-french'
         _ASR['p'], _ASR['m'] = Wav2Vec2Processor.from_pretrained(FR_ID), AutoModelForCTC.from_pretrained(FR_ID).eval()
@@ -42,6 +41,10 @@ def _plain(s):
 
 
 def _phones(texts):
+    try:
+        from . import audit_audio as A
+    except ImportError:
+        import audit_audio as A
     ipa = A.phonemes([_plain(t) or 'a' for t in texts], 'fr')
     out = []
     for s in ipa:
