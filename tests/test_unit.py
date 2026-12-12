@@ -427,3 +427,65 @@ def test_voices_de_french_accent_and_get_models_active():
     assert out != 'bɑɡ dʁwat ʁuʒ'
     assert len(GM.ACTIVE_EN_MODELS) == 21
     assert all('-low' not in m and '-x_low' not in m and 'coqui' not in m for m in GM.ACTIVE_EN_MODELS)
+
+
+def test_atc_metrics_wer_cer_digits_and_callsign():
+    from tsa import atc_metrics as AM
+
+    perfect = AM.score_utterance(
+        'lufthansa four two seven charlie climb flight level two four zero',
+        'lufthansa four two seven charlie climb flight level two four zero',
+        lang='en',
+    )
+    assert perfect['wer'] == 0.0 and perfect['cer'] == 0.0
+    assert perfect['num_err'] == 0 and perfect['num_n'] == 6
+    assert perfect['cs_present'] is True and perfect['cs_exact'] is True and perfect['cs_f1'] == 1.0
+
+    # Wrong flight level digit but intact callsign
+    digit_err = AM.score_utterance(
+        'speedbird one two three climb flight level two four zero',
+        'speedbird one two three climb flight level three four zero',
+        lang='en',
+    )
+    assert digit_err['cs_exact'] is True
+    assert digit_err['num_err'] == 1 and digit_err['num_n'] == 6
+
+    # French callsign + ligature preservation
+    fr_ok = AM.score_utterance(
+        'air france deux cent dix vitesse deux cent nœuds',
+        'air france deux cent dix vitesse deux cent noeuds',
+        lang='fr',
+    )
+    assert fr_ok['wer'] == 0.0 and fr_ok['cs_exact'] is True and fr_ok['num_err'] == 0
+
+    summary = AM.evaluate_predictions([
+        {'ref': 'lufthansa four two seven climb flight level two zero zero',
+         'hyp': 'lufthansa four two seven climb flight level two zero zero', 'corpus': 'atco2'},
+        {'ref': 'swiss one zero five turn left heading two seven zero',
+         'hyp': 'swiss one zero six turn left heading two seven zero', 'corpus': 'uwb'},
+    ], group_by='corpus')
+    assert summary['overall']['n'] == 2
+    assert summary['overall']['callsign_exact_pct'] == 50.0
+    assert summary['overall']['digit_wer_pct'] > 0
+    assert set(summary['by_corpus'].keys()) == {'atco2', 'uwb'}
+
+
+def test_torch_augment_radio_augment_reproducible_and_valid():
+    from tsa import torch_augment as TA
+
+    speech = (0.1 * np.random.default_rng(11).standard_normal(16000)).astype(np.float32)
+    aug = TA.RadioAugment(styles=('atco2', 'uwb', 'wild'), weights=(0.4, 0.4, 0.2), p_apply=1.0)
+    z1, i1 = aug(speech, role='pilot', lang='en', rng=np.random.default_rng(99), return_info=True)
+    z2, i2 = aug(speech, role='pilot', lang='en', rng=np.random.default_rng(99), return_info=True)
+    assert np.allclose(z1, z2) and i1 == i2
+    assert z1.dtype == np.float32 and np.isfinite(z1).all() and i1['applied'] is True
+
+    # p_apply=0.0 returns clean speech untouched
+    aug_clean = TA.RadioAugment(p_apply=0.0)
+    z_clean, i_clean = aug_clean(speech, role='atco', lang='fr', rng=np.random.default_rng(1), return_info=True)
+    assert np.allclose(z_clean, speech) and i_clean['applied'] is False
+
+    with pytest.raises(ValueError):
+        TA.RadioAugment(styles=(), weights=())
+    with pytest.raises(ValueError):
+        aug(np.zeros(0, dtype=np.float32))
