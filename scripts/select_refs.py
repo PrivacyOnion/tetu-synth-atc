@@ -16,14 +16,20 @@ KEYS = ['file', 'spk', 'gender', 'score', 'syl_rate', 'art_rate', 'f0_sd', 'f0_r
 
 
 def passes_radio_filter(r):
-    """Return True if a speaker row satisfies all radio-like prosody and DNSMOS quality thresholds."""
+    """Return True if a speaker row satisfies all radio-like prosody, reverb, and DNSMOS quality thresholds."""
     try:
+        t20_raw = r.get('t20', '')
+        t20 = float(t20_raw) if str(t20_raw).strip() not in ('', 'nan', 'None') else 999.0
+        seg_dur_raw = r.get('seg_dur', 5.0)
+        seg_dur = float(seg_dur_raw) if str(seg_dur_raw).strip() not in ('', 'nan', 'None') else 5.0
         return (
             float(r['f0_sd']) <= 3.2
-            and float(r['art_rate']) >= 5.0
+            and 5.0 <= float(r['art_rate']) <= 9.0
             and float(r['sig']) >= 3.3
             and float(r['bak']) >= 3.5
             and float(r['pause_frac']) <= 0.22
+            and t20 <= 85.0
+            and seg_dur >= 4.5
         )
     except (KeyError, TypeError, ValueError):
         return False
@@ -83,7 +89,7 @@ def main(argv=None):
             r = A.audit_one(y, meta[i]['normalized_text'], 'fr', True, ipa=ipa)
             if r is None or r['f0_sd'] != r['f0_sd']:
                 continue
-            r.update(pq_path=pq_path, i=i, spk=str(meta[i]['speaker_id']), gender=meta[i]['gender'])
+            r.update(pq_path=pq_path, i=i, spk=str(meta[i]['speaker_id']), gender=meta[i]['gender'], text=meta[i]['normalized_text'])
             rows.append(r)
             n_shard += 1
         print(f'shard {p_idx + 1}/{len(parquets)} ({os.path.basename(pq_path)}): {n_shard} segments', flush=True)
@@ -164,8 +170,7 @@ def main(argv=None):
         for r in out:
             w.writerow(r)
 
-    pool = [r for r in out if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
-            and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22]
+    pool = [r for r in out if passes_radio_filter(r)]
     n_f = sum(r['gender'] == 'female' for r in pool)
     n_m = len(pool) - n_f
     print(f'screened radio-like pool: {len(pool)}/{len(out)} speakers (female={n_f}, male={n_m})', flush=True)

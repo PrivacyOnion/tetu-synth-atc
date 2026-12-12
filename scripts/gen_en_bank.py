@@ -15,7 +15,7 @@ from transformers import Wav2Vec2Processor, AutoModelForCTC
 OUT, N = sys.argv[1], int(sys.argv[2])
 os.makedirs(os.path.join(OUT, 'clean'), exist_ok=True)
 S = G.Synth4(P.MODELS_DIR)
-EN_ID = 'Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-uwb-atcc-and-atcosim'
+EN_ID = os.environ.get('TSA_EN_GATE_ASR', 'Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-atcosim')
 proc, mod = Wav2Vec2Processor.from_pretrained(EN_ID), AutoModelForCTC.from_pretrained(EN_ID).eval()
 
 

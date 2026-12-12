@@ -1,18 +1,27 @@
-"""Download the 56 Piper/VITS voices (sherpa-onnx release) listed in model_list.txt into $TSA_MODELS_DIR (default ./models).
+"""Download active Piper/VITS voices (sherpa-onnx release) listed in model_list.txt into $TSA_MODELS_DIR (default ./models).
 
+By default, downloads only the 21 active English models used by tsa/gen4.py (excluding unused legacy v3 / low models).
+Pass --all to download all 56 catalog models plus fr_FR-mls-medium.
 Pure-Python cross-platform downloader (works on Linux, macOS, and Windows without bash/curl/tar).
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "../tsa")))
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..")))
-import os, glob, tarfile, tempfile, time, urllib.request
+import argparse, os, glob, tarfile, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 import paths as P
 
 MODELS = P.MODELS_DIR
 os.makedirs(MODELS, exist_ok=True)
 with open(P.MODEL_LIST, encoding='utf-8') as f:
-    LIST = [l.strip() for l in f if l.strip()]
+    ALL_MODELS = [l.strip() for l in f if l.strip()]
+
+_DROP = ('-low', '-x_low', 'coqui')
+ACTIVE_EN_MODELS = [
+    m for m in ALL_MODELS
+    if (m.startswith('vits-piper-en_US-') or m.startswith('vits-piper-en_GB-'))
+    and not any(d in m for d in _DROP)
+]
 
 
 def _download_file(url, dst, retries=3, timeout=300):
@@ -72,20 +81,25 @@ def dl(m):
 
 
 if __name__ == '__main__':
+    ap = argparse.ArgumentParser(description='Download Piper/VITS ONNX voice models for TSA.')
+    ap.add_argument('--all', action='store_true', help='Download all 56 legacy catalog models + fr_FR-mls-medium (default: 21 active EN models)')
+    args = ap.parse_args()
+    target_list = ALL_MODELS if args.all else ACTIVE_EN_MODELS
     with ThreadPoolExecutor(6) as ex:
-        res = list(ex.map(dl, LIST))
+        res = list(ex.map(dl, target_list))
     print(sum(ok for _, ok in res), 'of', len(res), 'voices ready in', MODELS, '- failed:', [m for m, ok in res if not ok])
 
-    # v4: multi-speaker French voice from the Piper voice collection (Hugging Face)
-    HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/mls/medium/'
-    d = os.path.join(MODELS, 'vits-piper-fr_FR-mls-medium')
-    os.makedirs(d, exist_ok=True)
-    for fn in ('fr_FR-mls-medium.onnx', 'fr_FR-mls-medium.onnx.json'):
-        dst = os.path.join(d, fn)
-        if not os.path.exists(dst):
-            tmp_dst = dst + '.tmp'
-            if _download_file(HF + fn, tmp_dst, retries=3, timeout=300):
-                os.replace(tmp_dst, dst)
-            elif os.path.exists(tmp_dst):
-                os.remove(tmp_dst)
-    print('fr_FR-mls-medium:', 'ok' if os.path.exists(os.path.join(d, 'fr_FR-mls-medium.onnx')) else 'FAILED')
+    if args.all:
+        # Optional multi-speaker French Piper voice (only needed for legacy Piper FR, not Chatterbox)
+        HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/mls/medium/'
+        d = os.path.join(MODELS, 'vits-piper-fr_FR-mls-medium')
+        os.makedirs(d, exist_ok=True)
+        for fn in ('fr_FR-mls-medium.onnx', 'fr_FR-mls-medium.onnx.json'):
+            dst = os.path.join(d, fn)
+            if not os.path.exists(dst):
+                tmp_dst = dst + '.tmp'
+                if _download_file(HF + fn, tmp_dst, retries=3, timeout=300):
+                    os.replace(tmp_dst, dst)
+                elif os.path.exists(tmp_dst):
+                    os.remove(tmp_dst)
+        print('fr_FR-mls-medium:', 'ok' if os.path.exists(os.path.join(d, 'fr_FR-mls-medium.onnx')) else 'FAILED')

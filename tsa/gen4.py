@@ -200,17 +200,19 @@ class Synth4:
             vo = self.voices.v[model_name]
             if not (0 <= sid < vo.n_spk):
                 raise ValueError(f'Forced speaker id {sid} out of range for {model_name} (n_spk={vo.n_spk})')
-            if lang == 'en' and 'l2arctic' not in model_name and accent not in ('native', 'en') and accent in V.ACCENTS_EN:
-                acc_l1 = accent
+            acc_key = accent[3:] if isinstance(accent, str) and accent.startswith('l2:') else accent
+            if lang == 'en' and 'l2arctic' not in model_name and acc_key not in ('native', 'en') and acc_key in V.ACCENTS_EN:
+                acc_l1 = acc_key
                 strength = float(np.clip(rng.betavariate(2.0, 2.6), 0.15, 0.7))
-                label = f'en_rules_{accent}'
+                label = f'en_rules_{acc_key}'
             elif lang == 'fr' and accent != 'fr' and accent in V.ACCENTS_FR:
                 acc_l1 = accent
                 strength = rng.uniform(0.25, 0.6)
                 label = f'fr_rules_{accent}'
             else:
                 acc_l1, strength = None, 0.0
-                label = 'en_l2_forced' if 'l2arctic' in model_name else ('fr_native' if lang == 'fr' else 'en_native')
+                label = (f'en_{accent.replace(":", "_")}' if 'l2arctic' in model_name and isinstance(accent, str) and accent.startswith('l2:')
+                         else ('en_l2_forced' if 'l2arctic' in model_name else ('fr_native' if lang == 'fr' else 'en_native')))
         else:
             vo, sid, acc_l1, strength, label = self.voices.pick(lang, accent, rng)
         self.voices.base.touch(vo)
@@ -267,13 +269,13 @@ class Synth4:
         out.update(style=st, accent=accent, tts=tinfo, channel=cinfo, duration=round(len(z) / FS, 3), version='v4')
         return (z, out, y) if want_clean else (z, out)
 
-    def synth_utterance(self, segments, meta, seed, style='atco2', force_speaker=None, want_clean=False):
+    def synth_utterance(self, segments, meta, seed, style='atco2', force_speaker=None, want_clean=False, accent=None):
         """Synthesize a pre-planned utterance with an explicit speaker (enforces speaker-disjoint train/val)."""
         rng = random.Random(f'voice-{seed}')
         nrng = np.random.default_rng([seed, 20261210])
-        accent = G3.choose_accent(meta, meta.get('cs_home', 'eu'), rng)
-        y, tinfo = self.tts(segments, meta['lang'], accent, rng, meta, force_speaker=force_speaker)
+        acc = accent or meta.get('accent') or G3.choose_accent(meta, meta.get('cs_home', 'eu'), rng)
+        y, tinfo = self.tts(segments, meta['lang'], acc, rng, meta, force_speaker=force_speaker)
         z, cinfo = self.channels[style](y, nrng, role=meta['role'])
         out = dict(meta)
-        out.update(style=style, accent=accent, tts=tinfo, channel=cinfo, duration=round(len(z) / FS, 3))
+        out.update(style=style, accent=acc, tts=tinfo, channel=cinfo, duration=round(len(z) / FS, 3))
         return (z, out, y) if want_clean else (z, out)

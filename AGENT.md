@@ -25,7 +25,7 @@
    - `scripts/audit_text_fr.py` & `scripts/audit_text_en.py`: automated bilingual invariant checks (`--strict` exits 1 on violations).
 2. **Voices & Phonological Transfer**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).
-   - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 225 screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`, 320 unique speakers across all 15/15 shards, 73 F / 152 M).
+   - `scripts/cb_batch.py`: Chatterbox Multilingual (24 kHz, GPU/CPU auto-detect, resumable JSONL) using 222 clean screened VoxPopuli FR (CC0) prompts (`data/vox_refs2.csv` / `scripts/select_refs.py`, 320 unique speakers across all 15/15 shards, 72 F / 150 M, bounded `art_rate <= 9.0`, `t20 <= 85 ms`).
    - `tsa/fr_post.py`: `pyworld` DIO + centroid trimming, truncation detection, unvoiced breath replacement (50–200 ms pauses at `-70 dBFS`), `ffmpeg atempo` syllable-rate pacing.
    - `tsa/fr_quality.py`: offline French ASR (`bofenghuang/asr-wav2vec2-ctc-french`), `espeak` phoneme error rate (PER), alias-folded WER, DNSMOS P.835.
 3. **Physical VHF AM Radio Channel**
@@ -37,7 +37,7 @@
    - `scripts/ltas_check.py STYLE [json_overrides]`: 200 Hz band speech LTAS (`300–3700 Hz`) real vs synthetic.
    - `scripts/run_lot.py voices|repost|final TAG EN_TAG N_FR RECIPE_JSON`: decoupled 3-phase bilingual lot runner.
 
-## Current State (`v1.4.0`)
+## Current State (`v1.4.1`)
 - **Frozen EN voice baseline**: pre-1.0 `v4.8` English voices (`tsa/gen4.py`) remain untouched unless justified by measurement.
 - **LTAS alignment (verified on Kaggle CPU)**: `0.45 dB` mean error (ATCO2) and `0.96 dB` (UWB) via `voice_eq`.
 - **Neutral listener calibration (140 EN voices × 2 draws)**:
@@ -51,6 +51,6 @@
 
 ## Known Limits & Next Steps
 - **UWB-only DNSMOS SIG p10**: synthetic `2.69` vs real `1.93`; overdrive sweep showed blanket TX clipping increases WER (`83.6–86.9%`) without lowering `SIG p10`, so UWB defaults stay locked and `wild` (`SIG p10=1.25`) covers harsh distortion tails.
-- **French voice pool**: 100% of VoxPopuli FR (all 15/15 shards, 52,260 segments) screened and merged with filter-aware ranking — **225 screened radio-like speakers (73 F / 152 M, 4.17× baseline)** out of 320 unique speakers.
+- **French voice pool**: 100% of VoxPopuli FR (all 15/15 shards, 52,260 segments) screened and merged with bounded filter-aware ranking (`art_rate <= 9.0`, `t20 <= 85 ms`, `seg_dur >= 4.5 s`) — **222 clean screened radio-like speakers (72 F / 150 M, 4.11× baseline)** out of 320 unique speakers.
 - **French intelligibility metric**: general French ASR does not know ATC callsigns — track `per()` (phoneme error rate), not raw WER, and enforce strict rejection (`PER > 0.15`) during full-scale generation.
 - **CI workflow**: `scripts/ci_workflow.yml` ready to move to `.github/workflows/ci.yml` once `gh auth refresh -s workflow` is authorized.

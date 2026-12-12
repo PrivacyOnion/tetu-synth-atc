@@ -31,15 +31,22 @@ if not os.path.exists(REFS_CSV):
     REFS_CSV = P.VOX_REFS2_CSV
 with open(REFS_CSV, encoding='utf-8') as _f:
     R = list(csv.DictReader(_f))
-POOL = [r for r in R if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
-        and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22]
+def _passes_vox(r):
+    t20_raw = r.get('t20', '')
+    t20 = float(t20_raw) if str(t20_raw).strip() not in ('', 'nan', 'None') else 999.0
+    seg_dur = float(r.get('seg_dur', 5.0) or 5.0)
+    return (float(r['f0_sd']) <= 3.2 and 5.0 <= float(r['art_rate']) <= 9.0 and float(r['sig']) >= 3.3
+            and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22 and t20 <= 85.0 and seg_dur >= 4.5)
+
+
+POOL = [r for r in R if _passes_vox(r)]
 if os.path.isdir(P.VOX_REFS2_DIR):
     avail = [r for r in POOL if os.path.exists(os.path.join(P.VOX_REFS2_DIR, r['file']))]
     if avail:
         POOL = avail
 FAST = float(RC.get('fast', 1.0))
 P_FAST = float(RC.get('p_fast', 1.0 if FAST != 1.0 else 0.0))
-FAST_DIR = os.path.join(P.VOX_REFS2_FAST_DIR, f'x{FAST:.2f}') if FAST != 1.0 else P.VOX_REFS2_FAST_DIR
+FAST_DIR = os.path.join(P.VOX_REFS2_FAST_DIR, f'x{FAST:.2f}_rb') if FAST != 1.0 else P.VOX_REFS2_FAST_DIR
 if FAST != 1.0:
     os.makedirs(FAST_DIR, exist_ok=True)
     for r in POOL:

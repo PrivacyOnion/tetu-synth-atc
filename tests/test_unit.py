@@ -210,34 +210,37 @@ def test_generate_dataset_config_override_and_clean_rerun(tmp_path):
 def test_vox_refs2_catalog_and_merge():
     import csv
     from tsa import paths as P
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import select_refs as SR
 
     with open(P.VOX_REFS2_CSV, encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     spks = [r['spk'] for r in rows]
     assert len(spks) == len(set(spks)) >= 320
-    pool = [
-        r for r in rows
-        if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
-        and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22
-    ]
-    assert len(pool) >= 225
+    pool = [r for r in rows if SR.passes_radio_filter(r)]
+    assert len(pool) >= 220
     assert sum(r['gender'] == 'female' for r in pool) >= 70
-    assert sum(r['gender'] == 'male' for r in pool) >= 150
+    assert sum(r['gender'] == 'male' for r in pool) >= 145
+    # Verify no broken-alignment or high-reverb outliers pass the filter
+    for r in pool:
+        assert 5.0 <= float(r['art_rate']) <= 9.0
+        assert float(r['t20']) <= 85.0
+        assert float(r['seg_dur']) >= 4.5
 
 
 def test_select_refs_merge_catalogs():
     sys.path.insert(0, os.path.join(ROOT, 'scripts'))
     import select_refs as SR
 
-    ok_metrics = {'f0_sd': '2.0', 'art_rate': '6.0', 'sig': '3.6', 'bak': '3.9', 'pause_frac': '0.10'}
-    bad_metrics = {'f0_sd': '4.5', 'art_rate': '8.0', 'sig': '2.8', 'bak': '2.9', 'pause_frac': '0.35'}
+    ok_metrics = {'f0_sd': '2.0', 'art_rate': '6.0', 'sig': '3.6', 'bak': '3.9', 'pause_frac': '0.10', 't20': '40.0', 'seg_dur': '6.5'}
+    bad_metrics = {'f0_sd': '2.0', 'art_rate': '13.1', 'sig': '3.6', 'bak': '3.9', 'pause_frac': '0.10', 't20': '165.0', 'seg_dur': '6.5'}
     a = [
         {'spk': '1', 'score': '2.5', 'file': 'a_clean.wav', **ok_metrics},
         {'spk': '2', 'score': '1.0', 'file': 'b.wav', **ok_metrics},
     ]
     b = [
-        # Higher raw score but FAILS radio filter: must NOT displace a_clean.wav
-        {'spk': '1', 'score': '9.0', 'file': 'a_noisy.wav', **bad_metrics},
+        # Higher raw score but FAILS art_rate/t20 bounds: must NOT displace a_clean.wav
+        {'spk': '1', 'score': '15.8', 'file': 'a_outlier.wav', **bad_metrics},
         {'spk': '2', 'score': '4.0', 'file': 'b_better.wav', **ok_metrics},
         {'spk': '3', 'score': '3.0', 'file': 'c.wav', **ok_metrics},
     ]
@@ -377,3 +380,50 @@ def test_generate_dataset_plan_determinism_and_gender_balance():
     fr_recs = [r for r in p1['records'] if r['lang'] == 'fr']
     genders = {p1['fr_by_spk'][r['speaker_id']][0]['gender'] for r in fr_recs}
     assert genders == {'female', 'male'}
+
+
+def test_generate_dataset_stratification_l2_routing_and_sharding(tmp_path):
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    plan = GD.build_plan(500, 200, ['atco2', 'uwb', 'wild'], [0.4, 0.4, 0.2], val_ratio=0.1, seed=2026)
+    # 1. Stratified FR val split must have proportional female speakers (>= 6 of ~22, not 3)
+    val_fr_spks = plan['fr_pools']['val']
+    val_fr_f = sum(plan['fr_by_spk'][s][0]['gender'] == 'female' for s in val_fr_spks)
+    assert val_fr_f >= 6, f'Expected stratified female speakers in val, got {val_fr_f}/{len(val_fr_spks)}'
+
+    # 2. EN l2:* accents routed strictly to l2arctic speakers; non-l2:* to native EN speakers
+    en_recs = [r for r in plan['records'] if r['lang'] == 'en']
+    l2_recs = [r for r in en_recs if r['accent'].startswith('l2:')]
+    non_l2_recs = [r for r in en_recs if not r['accent'].startswith('l2:')]
+    assert len(l2_recs) > 10
+    assert all('l2arctic' in r['speaker_id'] for r in l2_recs)
+    assert all('l2arctic' not in r['speaker_id'] for r in non_l2_recs)
+
+    # 3. Distributed sharding partitions records cleanly without overlap
+    d0, d1 = tmp_path / 's0', tmp_path / 's1'
+    s0 = GD.main(['--out', str(d0), '--num-en', '30', '--num-fr', '30', '--num-shards', '2', '--shard-index', '0', '--dry-run'])
+    s1 = GD.main(['--out', str(d1), '--num-en', '30', '--num-fr', '30', '--num-shards', '2', '--shard-index', '1', '--dry-run'])
+    assert s0['total_planned'] + s1['total_planned'] == 60
+    p0_ids = {r['id'] for r in json.loads((d0 / 'plan.json').read_text(encoding='utf-8'))}
+    p1_ids = {r['id'] for r in json.loads((d1 / 'plan.json').read_text(encoding='utf-8'))}
+    assert not (p0_ids & p1_ids) and len(p0_ids | p1_ids) == 60
+
+    # 4. Uniform Parquet row normalizer returns identical schema keys for EN and FR
+    en_row = GD._normalize_parquet_row({'id': 'en_1', 'lang': 'en', 'channel': {'cnr': 20.0, 'bad': True}}, embed_audio=True)
+    fr_row = GD._normalize_parquet_row({'id': 'fr_1', 'lang': 'fr', 'per': 0.05, 'channel': {'subprofile': 'voip_stream'}}, embed_audio=True)
+    assert set(en_row.keys()) == set(fr_row.keys())
+    assert en_row['cnr'] == 20.0 and en_row['bad'] is True and fr_row['subprofile'] == 'voip_stream'
+
+
+def test_voices_de_french_accent_and_get_models_active():
+    import random
+    from tsa import voices as V
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import get_models as GM
+
+    # German accent in French must actively devoice final voiced consonants
+    out = V.apply_fr_rules('bɑɡ dʁwat ʁuʒ', V.ACCENTS_FR['de'], 1.0, random.Random(1))
+    assert out != 'bɑɡ dʁwat ʁuʒ'
+    assert len(GM.ACTIVE_EN_MODELS) == 21
+    assert all('-low' not in m and '-x_low' not in m and 'coqui' not in m for m in GM.ACTIVE_EN_MODELS)

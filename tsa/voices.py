@@ -286,7 +286,7 @@ def apply_rules(ipa, rules, s, rng):
 # rules for FRENCH speech produced by non-French speakers (on top of inventory fallback)
 ACCENTS_FR = {
     'en': [('fr_r_en', 1), ('fr_y', .7), ('fr_stress_en', .5)],
-    'de': [('fr_y_keep', 1)],
+    'de': [('devoice', .8), ('zh_sh', .6), ('fr_stress_en', .5)],
     'it': [('fr_r_trill', 1), ('fr_y', .6)],
     'es': [('fr_r_trill', 1), ('fr_y', .8), ('z_s', .8), ('v_b', .6), ('zh_sh', .6)],
 }
@@ -306,7 +306,7 @@ def apply_fr_rules(ipa, rules, s, rng):
         elif name == 'fr_stress_en':
             if rng.random() < p * s:
                 ipa = _sub_words(ipa, lambda w: _syllable_word(w, rng, 'first') if len(w) > 3 else w)
-        elif name in ('z_s', 'v_b', 'zh_sh'):
+        elif name in ('z_s', 'v_b', 'zh_sh', 'devoice'):
             ipa = apply_rules(ipa, [rule], s, rng)
     return ipa
 

@@ -9,7 +9,9 @@ import tempfile
 
 TSA_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TSA_DIR)
-DATA_DIR = os.path.join(ROOT, 'data')
+_REPO_DATA = os.path.join(ROOT, 'data')
+_PKG_DATA = os.path.join(TSA_DIR, '_data')
+DATA_DIR = _REPO_DATA if os.path.isdir(_REPO_DATA) else _PKG_DATA
 SCRIPTS_DIR = os.path.join(ROOT, 'scripts')
 
 

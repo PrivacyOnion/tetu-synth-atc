@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Version-v1.4.0-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.4.1-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
@@ -37,8 +37,8 @@ flowchart LR
 2. **Phonological Transfer & Multi-Accent Speech (`tsa/voices.py`, `tsa/gen4.py`)**
    - **21 English L2 accent profiles** (`fr`, `de`, `es`, `it`, `pt`, `nl`, `cs`, `sk`, `pl`, `ru`, `uk`, `ro`, `hu`, `tr`, `ar`, `sv`, `da`, `fi`, `el`, `vi`, `hi`), **4 French L2 profiles**, plus real **L2-ARCTIC** speakers.
    - Per-segment `espeak-ng` IPA phonemization → probabilistic L1 transfer rules (`s ~ Beta(2.0, 2.6)`) → constrained strictly to each voice's calibrated phoneme inventory (`vo.inventory()` + `FALLBACK`), avoiding unlearned-phoneme artifacts (such as rolled `r` collapsing into an American flap).
-   - **English (`gen4.py`)**: **412 screened speakers** retained from **21 English Piper/VITS ONNX models** (out of 56 downloaded models in `data/model_list.txt` + `fr_FR-mls-medium`), screened at `WER <= 12%` and `DNSMOS SIG >= 3.0`, with per-speaker `sec_per_phone` speaking-rate targeting (`3.7` ATCO / `3.5` pilot wps), ±0.5 semitone timbre jitter, and duration-outlier rejection.
-   - **French (`scripts/select_refs.py`, `scripts/cb_batch.py`)**: Chatterbox Multilingual (24 kHz, GPU/CPU resumable batching) conditioned on **225 radio-like VoxPopuli FR (CC0) prompts** (73 female / 152 male — **4.17× baseline**) selected out of 320 unique speakers across **100% of all 15 shards** (`test` + `validation` + `train0..12`, 52,260 screened segments) via filter-aware composite z-score (`+art_rate`, `+syl_rate`, `-f0_sd`, `-pause_frac`, `-t20`, `-floor_db`) and densest 8-second window extraction.
+   - **English (`gen4.py`)**: **412 screened speakers** retained from **21 active English Piper/VITS ONNX models** (downloaded by default via `scripts/get_models.py`; pass `--all` for the full 56-model catalog), screened at `WER <= 12%` and `DNSMOS SIG >= 3.0`, with per-speaker `sec_per_phone` speaking-rate targeting (`3.7` ATCO / `3.5` pilot wps), ±0.5 semitone timbre jitter, and duration-outlier rejection.
+   - **French (`scripts/select_refs.py`, `scripts/cb_batch.py`)**: Chatterbox Multilingual (24 kHz, GPU/CPU resumable batching) conditioned on **222 clean radio-like VoxPopuli FR (CC0) prompts** (72 female / 150 male — **4.11× baseline**, bounded to `5.0 <= art_rate <= 9.0 syll/s`, `t20 <= 85 ms`, `seg_dur >= 4.5 s`) selected out of 320 unique speakers across **100% of all 15 shards** (`test` + `validation` + `train0..12`, 52,260 screened segments) via filter-aware composite z-score and densest 8-second window extraction.
 
 3. **French Post-Processing & Phoneme Quality Gate (`tsa/fr_post.py`, `tsa/fr_quality.py`)**
    - `pyworld` DIO pitch + spectral centroid trimming (`> 3.5 kHz` preserves sibilants) and end-of-utterance truncation rejection.
@@ -90,7 +90,7 @@ Example metadata sidecar entry (produced by `scripts/run_lot.py` / `radio4.py`):
     "receiver": "sdr",
     "speech_span": [0.24, 3.18]
   },
-  "version": "v1.4.0"
+  "version": "v1.4.1"
 }
 ```
 
@@ -151,14 +151,13 @@ tetu-synth-atc/
 │   ├── run_audit.py          # Prosody/rhythm batch audit
 │   ├── eval_accents.py       # Accent intelligibility evaluation
 │   └── ci_workflow.yml       # Ready-to-enable GitHub Actions CI workflow
-├── data/                     # Lightweight metadata & spectral references
-│   ├── model_list.txt        # 56 Piper ONNX voice models (sherpa-onnx catalog)
+├── data/                     # Lightweight metadata (bundled inside wheel as tsa/_data/)
+│   ├── model_list.txt        # 56 Piper ONNX catalog entries (get_models.py fetches the 21 active EN models by default)
 │   ├── speakers.json         # Screened speaker catalog (412 EN + 65 passing FR / 129 total)
-│   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (100% / 15 shards: 320 -> 225 pool, 73F / 152M)
-│   └── ref/                  # Compressed reference LTAS statistics
+│   └── vox_refs2.csv         # Screened VoxPopuli FR prompts (100% / 15 shards: 320 -> 222 clean pool, 72F / 150M)
 ├── tests/
 │   ├── test_smoke.py         # Fast offline smoke tests (4 tests: syntax, paths, grammar, radio4)
-│   └── test_unit.py          # Comprehensive offline unit tests (29 unit tests; 33 total with smoke)
+│   └── test_unit.py          # Comprehensive offline unit tests (31 unit tests; 35 total with smoke)
 ├── AGENT.md                  # Engineering conventions & known limits
 ├── pyproject.toml            # Package metadata & optional dependency extras
 ├── requirements.txt          # Python dependencies
@@ -171,8 +170,8 @@ tetu-synth-atc/
 
 | Asset | Source / ID | Required For | Provided By |
 |---|---|---|---|
-| Metadata & LTAS refs | `data/speakers.json`, `data/vox_refs2.csv`, `data/ref/` | Phraseology, screening, smoke tests | **Bundled in repo** |
-| Piper/VITS ONNX voices | 56 `sherpa-onnx` models + `rhasspy/piper-voices` (`fr_FR-mls-medium`) | English TTS (`gen4.py`, `gen_en_bank.py`) | Auto-downloaded via `scripts/get_models.py` |
+| Metadata catalogs | `data/speakers.json`, `data/vox_refs2.csv`, `data/model_list.txt` | Phraseology, screening, smoke tests | **Bundled in repo & wheel** |
+| Piper/VITS ONNX voices | 21 active EN `sherpa-onnx` models (`--all` for full 56 + `fr_FR-mls-medium`) | English TTS (`gen4.py`, `gen_en_bank.py`) | Auto-downloaded via `scripts/get_models.py` |
 | Neutral listener ASR (EN) | `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-atcosim` | `scripts/difficulty.py` | Hugging Face cache (pre-download before offline mode) |
 | Screening ASR (EN) | `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-uwb-atcc-and-atcosim` | `scripts/gen_en_bank.py`, `scripts/run_lot.py` | Hugging Face cache |
 | Quality-gate ASR (FR) | `bofenghuang/asr-wav2vec2-ctc-french` | `tsa/fr_quality.py`, `scripts/run_lot.py` | Hugging Face cache |
@@ -307,14 +306,15 @@ All paths default relative to the repository root and can be overridden via `TSA
 
 ## Known Limitations & Roadmap
 
-### Completed (`v1.0.0 → v1.4.0`)
+### Completed (`v1.0.0 → v1.4.1`)
 - [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
 - [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 33-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits (`force_speaker` enforced for both EN & FR), resumable JSONL manifests, and Parquet export.
 - [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
 - [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 47 real airports (27 francophone + 20 European/UK hubs), 513 unique real waypoints + procedural 5-letter fixes in both EN and FR, 76 airlines, multi-shard `select_refs.py`, `scripts/audit_text_en.py`, and renamed `scripts/run_lot.py`.
 - [x] **Quantitative Calibration Verification & 3× FR Speaker Pool (`v1.3.0`)**: verified ATCO2 (`0.45 dB LTAS`, `79.0% vs 79.5% WER`), UWB `bad=0.20` (`0.96 dB LTAS`, `79.6% vs 80.6% WER`, `62% vs 60% Very Hard`), `wild` OOD benchmark (`75.3% WER`, `SIG p10=1.25`), expanded VoxPopuli FR pool from **54 → 163 screened speakers** (315 unique, 51 F / 112 M), and added incremental `--merge-csv` support to `scripts/select_refs.py`.
 - [x] **Deep Self-Audit & Independent Subagent Hardening (`v1.3.1`)**: strict `force_speaker` train/val leakage enforcement, EN retry loop & clean non-resume `_fr_cand` purge, `flap_t`/`r_tap` L2 accent ordering fix, local European ATCO accents across all 47 airports, `œ → oe` French WER fix, 100% ASCII EN transcripts, unit-aware VHF bands, DSP `inf`/`NaN`/short-audio guards, and atomic/symlink-safe `get_models.py`.
-- [x] **100% VoxPopuli FR Coverage & Filter-Aware Merge (`v1.4.0`)**: screened all **15/15 VoxPopuli FR shards** (52,260 segments across `test`, `validation`, `train0..12`), upgrading `select_refs.merge_catalogs()` to prioritize quality-gate-passing segments and scaling the screened French voice pool to **225 speakers (73 F / 152 M — 4.17× baseline)** out of 320 unique speakers; lazy-imported ML backends in `voices.py`/`fr_quality.py` and expanded `pytest` to **33 offline tests**.
+- [x] **100% VoxPopuli FR Coverage & Filter-Aware Merge (`v1.4.0`)**: screened all **15/15 VoxPopuli FR shards** (52,260 segments across `test`, `validation`, `train0..12`), upgrading `select_refs.merge_catalogs()` to prioritize quality-gate-passing segments and scaling the screened French voice pool to 320 unique speakers; lazy-imported ML backends in `voices.py`/`fr_quality.py` and expanded offline tests.
+- [x] **Production Red-Team Hardening & Packaging (`v1.4.1`)**: fixed silent `l2:*` accent drop (`gen4.py` + `generate_dataset.py` routing `l2:*` → `l2arctic` and native → native EN), stratified train/val speaker splits by gender (FR) & model (EN) with gender-preserving retries, bounded `passes_radio_filter()` (`art_rate <= 9.0`, `t20 <= 85 ms`, `seg_dur >= 4.5 s` → **222 clean FR speakers, 72 F / 150 M**), chunked bounded-RAM FR synthesis (`--fr-chunk-size`, `--clean-cache`, `rejected_fr.jsonl`), distributed `--shard-index`/`--num-shards`, uniform HF Parquet schema (`--embed-audio`), separated `atempo`/`rb` prompt caches, bundled `data/` in non-editable wheel builds, removed dead `data/ref/` pickles, trimmed `get_models.py` default to the 21 active EN models, and switched `gen_en_bank.py` default gate to ATCOSIM-only ASR.
 
 ### Remaining Limitations & Future Work
 - **UWB-only DNSMOS SIG p10 (`2.69` synth vs `1.93` real)**: measured overdrive sweeps confirmed blanket TX clipping harms WER without lowering `SIG p10`; the mixed training pipeline (`40% ATCO2 / 40% UWB / 20% Wild`) compensates via `wild` (`SIG p10 = 1.25`), while isolating UWB-specific worst-10% distortion (e.g., localized RF dropouts) remains optional polish.
