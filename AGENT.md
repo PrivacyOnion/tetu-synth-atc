@@ -21,7 +21,7 @@
 ## Architecture Map
 1. **Phraseology**
    - `tsa/atc_text.py`: English ICAO grammar, callsigns, 47 real European/francophone airport scenarios (513 unique waypoints + procedural 5-letter fixes), 76 airlines, per-segment code-switching (`Utt.segments()`), and special-case exchanges.
-   - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 73-entry `TTS_RESPELL`, `<= 2` TTS commas, 27 francophone airports, procedural 5-letter fixes, special cases).
+   - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, 79-entry `TTS_RESPELL`, `<= 2` TTS commas, 27 francophone airports, procedural 5-letter fixes, special cases).
    - `scripts/audit_text_fr.py` & `scripts/audit_text_en.py`: automated bilingual invariant checks (`--strict` exits 1 on violations).
 2. **Voices & Phonological Transfer**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX, `espeak-ng` IPA phonemization, 21 EN + 4 FR L2 accent profiles constrained to calibrated voice inventories, 412 screened English speakers (`data/speakers.json`).

@@ -9,9 +9,7 @@ import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "../tsa")))
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..")))
 import argparse, csv, io, json, os, sys
-import numpy as np, soundfile as sf, pyarrow.parquet as pq
 import paths as P
-import audit_audio as A
 
 KEYS = ['file', 'spk', 'gender', 'score', 'syl_rate', 'art_rate', 'f0_sd', 'f0_rng', 'f0_med', 'pause_frac', 't20',
         'floor_db', 'sig', 'bak', 'ovrl', 'seg_dur', 'text']
@@ -40,6 +38,11 @@ def main(argv=None):
     parquets = args.parquets or [P.VOX_PARQUET]
     os.makedirs(out_dir, exist_ok=True)
 
+    # Fail fast if required heavy deps (soundfile/pyarrow/speechmos/onnxruntime) are unavailable before processing shards
+    import numpy as np, soundfile as sf, pyarrow.parquet as pq
+    import audit_audio as A
+    from speechmos import dnsmos
+
     rows = []
     for p_idx, pq_path in enumerate(parquets):
         t = pq.read_table(pq_path)
@@ -65,55 +68,54 @@ def main(argv=None):
         print(f'shard {p_idx + 1}/{len(parquets)} ({os.path.basename(pq_path)}): {n_shard} segments', flush=True)
     print('total segments', len(rows), flush=True)
 
-    def z(k):
-        v = np.array([r[k] for r in rows], float)
-        v = np.where(np.isfinite(v), v, np.nanmedian(v))
-        return (v - v.mean()) / (v.std() + 1e-9)
-
-    score = 1.0 * z('art_rate') + 0.6 * z('syl_rate') - 1.0 * z('f0_sd') - 0.5 * z('f0_rng') - 0.6 * z('pause_frac') \
-            - 0.4 * z('t20') - 0.4 * z('floor_db')
-    for r, s in zip(rows, score):
-        r['score'] = float(s)
-
-    best = {}
-    for r in rows:
-        if r['spk'] not in best or r['score'] > best[r['spk']]['score']:
-            best[r['spk']] = r
-    print('unique speakers in batch', len(best), flush=True)
-
-    from speechmos import dnsmos
-
-    by_pq = {}
-    for spk, r in best.items():
-        by_pq.setdefault(r['pq_path'], []).append((spk, r))
-
     out = []
-    for pq_path, items in by_pq.items():
-        audio = pq.read_table(pq_path, columns=['audio']).column('audio')
-        for spk, r in items:
-            a = audio[r['i']].as_py()
-            y, sr = sf.read(io.BytesIO(a['bytes']), dtype='float32')
-            y = A.load(y, sr)
-            e = A.frames_db(y)
-            s, _ = A.speech_mask(e, True)
-            W = 800
-            if len(s) <= W:
-                a0 = int(np.argmax(s))
-                seg = y[max(0, a0 * 160 - 800):]
-            else:
-                dens = np.convolve(s.astype(float), np.ones(W), 'valid')
-                cand = [k for k in range(len(dens)) if s[k] and (k == 0 or not s[k - 1])] or [int(np.argmax(dens))]
-                a0 = max(cand, key=lambda k: dens[k])
-                seg = y[max(0, a0 * 160 - 800): a0 * 160 + W * 160]
-            seg = seg * (0.5 / (np.abs(seg).max() + 1e-9))
-            q = dnsmos.run(np.clip(seg, -1, 1), sr=16000)
-            r.update(sig=float(q['sig_mos']), bak=float(q['bak_mos']), ovrl=float(q['ovrl_mos']), seg_dur=len(seg) / 16000)
-            g = 'f' if r['gender'] == 'female' else 'm'
-            name = f'vox2_{spk}_{g}.wav'
-            if not args.no_wav:
-                sf.write(os.path.join(out_dir, name), seg, 16000, subtype='PCM_16')
-            r['file'] = name
-            out.append(r)
+    if rows:
+        def z(k):
+            v = np.array([r[k] for r in rows], float)
+            v = np.where(np.isfinite(v), v, np.nanmedian(v))
+            return (v - v.mean()) / (v.std() + 1e-9)
+
+        score = 1.0 * z('art_rate') + 0.6 * z('syl_rate') - 1.0 * z('f0_sd') - 0.5 * z('f0_rng') - 0.6 * z('pause_frac') \
+                - 0.4 * z('t20') - 0.4 * z('floor_db')
+        for r, s in zip(rows, score):
+            r['score'] = float(s)
+
+        best = {}
+        for r in rows:
+            if r['spk'] not in best or r['score'] > best[r['spk']]['score']:
+                best[r['spk']] = r
+        print('unique speakers in batch', len(best), flush=True)
+
+        by_pq = {}
+        for spk, r in best.items():
+            by_pq.setdefault(r['pq_path'], []).append((spk, r))
+
+        for pq_path, items in by_pq.items():
+            audio = pq.read_table(pq_path, columns=['audio']).column('audio')
+            for spk, r in items:
+                a = audio[r['i']].as_py()
+                y, sr = sf.read(io.BytesIO(a['bytes']), dtype='float32')
+                y = A.load(y, sr)
+                e = A.frames_db(y)
+                s, _ = A.speech_mask(e, True)
+                W = 800
+                if len(s) <= W:
+                    a0 = int(np.argmax(s))
+                    seg = y[max(0, a0 * 160 - 800):]
+                else:
+                    dens = np.convolve(s.astype(float), np.ones(W), 'valid')
+                    cand = [k for k in range(len(dens)) if s[k] and (k == 0 or not s[k - 1])] or [int(np.argmax(dens))]
+                    a0 = max(cand, key=lambda k: dens[k])
+                    seg = y[max(0, a0 * 160 - 800): a0 * 160 + W * 160]
+                seg = seg * (0.5 / (np.abs(seg).max() + 1e-9))
+                q = dnsmos.run(np.clip(seg, -1, 1), sr=16000)
+                r.update(sig=float(q['sig_mos']), bak=float(q['bak_mos']), ovrl=float(q['ovrl_mos']), seg_dur=len(seg) / 16000)
+                g = 'f' if r['gender'] == 'female' else 'm'
+                name = f'vox2_{spk}_{g}.wav'
+                if not args.no_wav:
+                    sf.write(os.path.join(out_dir, name), seg, 16000, subtype='PCM_16')
+                r['file'] = name
+                out.append(r)
 
     if args.merge_csv and os.path.exists(args.merge_csv):
         with open(args.merge_csv, encoding='utf-8') as f:

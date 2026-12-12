@@ -51,9 +51,11 @@ def trim(y, rng=None):
     a = max(0, ok[0] * HOP - int(rng.uniform(0.04, 0.06) * FS))
     b = min(len(y), (ok[-1] + 2) * HOP + int(rng.uniform(0.06, 0.10) * FS))
     z = y[a:b].copy()
-    fi, fo = int(0.005 * FS), int(0.03 * FS)
-    z[:fi] *= np.linspace(0, 1, fi)
-    z[-fo:] *= np.linspace(1, 0, fo) ** 2
+    fi, fo = min(int(0.005 * FS), len(z)), min(int(0.03 * FS), len(z))
+    if fi > 1:
+        z[:fi] *= np.linspace(0, 1, fi)
+    if fo > 1:
+        z[-fo:] *= np.linspace(1, 0, fo) ** 2
     return z
 
 
@@ -109,8 +111,10 @@ def regap(y, rng, min_ms=120):
 
 def _atempo_chain(factor):
     """Build valid ffmpeg atempo filter chain (each stage constrained to [0.5, 2.0])."""
-    parts = []
     f = float(factor)
+    if f <= 0:
+        raise ValueError(f'atempo factor must be > 0, got {factor}')
+    parts = []
     while f > 2.0:
         parts.append('atempo=2.000')
         f /= 2.0

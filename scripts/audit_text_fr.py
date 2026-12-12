@@ -34,8 +34,12 @@ for s in S:
         flag('acronym spelled out in transcript', s)
     if ga and re.search(r'niveau (deux cent|trois cent)', t):
         flag('GA at FL200+', s)
-    if ga and s['kind'] == 'speed' and re.search(r'(deux|trois) cent', t):
+    if ga and s['kind'] in ('speed', 'descend') and re.search(r'(deux|trois) cent[s]?(?: (?!degrés)\w+){0,4} nœuds', t):
         flag('GA speed 200+ kt', s)
+    if re.search(r'\bun heures\b', t):
+        flag('grammatical error (un heures)', s)
+    if re.search(r'\b(niveau [\w ]+|cap [\w ]+) correction \1\b', t):
+        flag('identical self-correction', s)
     if re.search(r'contactez [\w ]*prévol', t):
         flag('handover to delivery', s)
     m = re.search(r'\b(sol|le sol) (cent( \w+){1,4})', t)

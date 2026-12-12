@@ -30,12 +30,15 @@ for _, a in pd.read_parquet(f).sample(150, random_state=5).iterrows():
     if y.ndim > 1:
         y = y.mean(1)
     real.append(ltas(soxr.resample(y, sr, 16000, quality='VHQ') if sr != 16000 else y))
-cfg = dict(R4.STYLES[STYLE])
-cfg.update({k: (tuple(map(tuple, v)) if (isinstance(v, list) and v and isinstance(v[0], list)) else (tuple(v) if isinstance(v, list) else v))
-            for k, v in OV.items()})
-R4.STYLES['_d'] = cfg
-ch = R4.Channel(style='_d')
-ch.style = STYLE
+if STYLE == 'wild':
+    ch = R4.Channel(style='wild')
+else:
+    cfg = dict(R4.STYLES[STYLE])
+    cfg.update({k: (tuple(map(tuple, v)) if (isinstance(v, list) and v and isinstance(v[0], list)) else (tuple(v) if isinstance(v, list) else v))
+                for k, v in OV.items()})
+    R4.STYLES['_d'] = cfg
+    ch = R4.Channel(style='_d')
+    ch.style = STYLE
 enbank = P.iter_dir('enbank')
 bank = P.read_json(os.path.join(enbank, 'meta.json'))
 syn = []

@@ -20,6 +20,9 @@ if os.path.exists(done_path):
 with open(JOBS, encoding='utf-8') as f:
     jobs = [json.loads(l) for l in f if l.strip()]
 jobs = [j for j in jobs if j['id'] not in done]
+if not jobs:
+    print('@@DONE 0.0 (all jobs already completed)', flush=True)
+    sys.exit(0)
 from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 T0 = time.time()
 model = ChatterboxMultilingualTTS.from_pretrained(device=DEVICE)
@@ -36,10 +39,10 @@ with open(done_path, 'a', encoding='utf-8') as log:
                                  exaggeration=float(j.get('exaggeration', 0.5)), cfg_weight=float(j.get('cfg', 0.5)),
                                  temperature=float(j.get('temperature', 0.8)))
             y = wav.squeeze().cpu().numpy().astype(np.float32)
-            sf.write(f"{OUT}/{j['id']}.wav", y, model.sr, subtype='PCM_16')
+            sf.write(os.path.join(OUT, f"{j['id']}.wav"), y, model.sr, subtype='PCM_16')
             rec = dict(id=j['id'], ok=True, dur=round(len(y) / model.sr, 3), sec=round(time.time() - t1, 1))
         except Exception as e:
             rec = dict(id=j['id'], ok=False, err=repr(e)[:200])
-        log.write(json.dumps(rec) + '\n'); log.flush()
+        log.write(json.dumps(rec, ensure_ascii=False) + '\n'); log.flush()
         print('@@J', rec, flush=True)
 print('@@DONE', round((time.time() - T0) / 60, 1), flush=True)

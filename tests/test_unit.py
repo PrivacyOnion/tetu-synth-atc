@@ -223,3 +223,54 @@ def test_vox_refs2_catalog_and_merge():
     assert len(pool) >= 160
     assert sum(r['gender'] == 'female' for r in pool) >= 40
     assert sum(r['gender'] == 'male' for r in pool) >= 100
+
+
+def test_select_refs_merge_catalogs():
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import select_refs as SR
+
+    a = [{'spk': '1', 'score': '2.5', 'file': 'a.wav'}, {'spk': '2', 'score': '1.0', 'file': 'b.wav'}]
+    b = [{'spk': '2', 'score': '4.0', 'file': 'b_better.wav'}, {'spk': '3', 'score': '3.0', 'file': 'c.wav'}]
+    merged = SR.merge_catalogs(a, b)
+    assert [r['spk'] for r in merged] == ['2', '3', '1']
+    assert merged[0]['file'] == 'b_better.wav'
+
+
+def test_fr_and_en_phraseology_hardened_invariants():
+    import re
+    from tsa import atc_text as T, fr_gen as F
+
+    assert len(F.TTS_RESPELL) >= 79
+    for seed in range(1500):
+        s = F.sample(seed)
+        t = s['text']
+        assert 'un heures' not in t
+        if s['cs_kind'] in ('ga', 'heli') and s['kind'] in ('speed', 'descend'):
+            assert not re.search(r'(deux|trois) cent[s]?(?: (?!degrés)\w+){0,4} nœuds', t)
+        assert not re.search(r'\b(niveau [\w ]+|cap [\w ]+) correction \1\b', t)
+
+    for seed in range(1500):
+        txt, _, meta = T.sample(T.Gen(f'inv-{seed}'))
+        assert not txt.endswith('vacate via')
+        assert not re.search(r'\b(flight level [\w ]+) correction \1\b', txt)
+        if meta['role'] == 'atco':
+            assert 'pan pan pan pan requesting' not in txt
+            assert 'minimum fuel requesting' not in txt
+        else:
+            assert 'roger pan pan' not in txt
+            assert 'roger minimum fuel' not in txt
+
+
+def test_tstretch_invalid_factor_and_generate_dataset_validation(tmp_path):
+    from tsa import tstretch as TS
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import generate_dataset as GD
+
+    with pytest.raises(ValueError):
+        TS._atempo_chain(0)
+    with pytest.raises(ValueError):
+        TS._atempo_chain(-1.2)
+    with pytest.raises(ValueError):
+        GD.main(['--out', str(tmp_path / 'bad1'), '--styles', '', '--dry-run'])
+    with pytest.raises(ValueError):
+        GD.main(['--out', str(tmp_path / 'bad2'), '--styles', 'atco2,uwb', '--style-weights', '0,0', '--dry-run'])

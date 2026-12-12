@@ -33,6 +33,10 @@ with open(REFS_CSV, encoding='utf-8') as _f:
     R = list(csv.DictReader(_f))
 POOL = [r for r in R if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
         and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22]
+if os.path.isdir(P.VOX_REFS2_DIR):
+    avail = [r for r in POOL if os.path.exists(os.path.join(P.VOX_REFS2_DIR, r['file']))]
+    if avail:
+        POOL = avail
 FAST = float(RC.get('fast', 1.0))
 P_FAST = float(RC.get('p_fast', 1.0 if FAST != 1.0 else 0.0))
 if FAST != 1.0:
@@ -54,9 +58,12 @@ usage = {r['file']: 0 for r in POOL}
 
 def pick_ref(gender, rng, avoid=()):
     cand = [r for r in POOL if r['gender'] == gender and r['file'] not in avoid]
+    if not cand:
+        cand = [r for r in POOL if r['gender'] == gender] or POOL
     m = min(usage[r['file']] for r in cand)
     cand = [r for r in cand if usage[r['file']] == m]                   # spread voices before reusing any
-    w = np.array([np.exp(float(r['score'])) for r in cand]); w /= w.sum()
+    scores = np.clip(np.array([float(r['score']) for r in cand], dtype=np.float64), -10.0, 10.0)
+    w = np.exp((scores - scores.max()) / 2.0); w /= w.sum()
     r = cand[rng.choice(len(cand), p=w)]
     usage[r['file']] += 1
     return r
@@ -163,7 +170,7 @@ for rnd in range(start, start + 3 if PHASE == 'voices' else (start + 2 if PHASE 
 if PHASE in ('voices', 'repost'):
     sys.exit(0)
 # ------------------------------------------------------------------ finalize French
-chans = {s: R4.Channel(style=s) for s in ('atco2', 'uwb')}
+chans = {s: R4.Channel(style=s) for s in ('atco2', 'uwb', 'wild')}
 rows, metas = [], []
 for n, it in enumerate(items):
     c = min(it['cands'], key=rank)

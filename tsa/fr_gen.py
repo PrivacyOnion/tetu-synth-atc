@@ -162,6 +162,8 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     'corsair': 'Corsair', 'air algerie': 'Air Algérie', 'royal air maroc': 'Royal Air Maroc',
     'cityhopper': 'Siti Opeur', 'virgin': 'Veurdjine', 'american': 'Américanne', 'singapore': 'Singapour',
     'icelandair': 'Aïcelande Air', 'discover': 'Discoveur', 'sunexpress': 'Seune Express',
+    'swift': 'Souift', 'time air': 'Taïme Air', 'itarrow': 'Itaro', 'pegasus': 'Pégazusse',
+    'croatia': 'Croachia', 'logan': 'Logane',
     # alphabet as French crews say it
     'alfa': 'Alpha', 'charlie': 'Charli', 'echo': 'Écho', 'hotel': 'Hôtel', 'juliett': 'Juliette', 'mike': 'Maïk',
     'november': 'Novembeur', 'quebec': 'Québec', 'romeo': 'Roméo', 'uniform': 'Uniforme', 'whiskey': 'Ouiski',
@@ -321,7 +323,8 @@ class FrGen:
             if role == 'atco':
                 m.add(c, r.choice(['descendez', 'descendez', 'poursuivez la descente', 'descente']) + ' ' + tgt)
                 if r.random() < 0.25:
-                    m.add(r.choice([f'vitesse {N.speed(r.choice([250, 270, 280]))} maximum', 'taux libre', 'vitesse libre']))
+                    v_max = r.choice([100, 110, 120]) if ga else r.choice([250, 270, 280])
+                    m.add(r.choice([f'vitesse {N.speed(v_max)} maximum', 'taux libre', 'vitesse libre']))
             else:
                 m.add(r.choice(['je descends', 'on descend', 'descendons']) + ' ' + tgt, c)
         elif kind == 'heading':
@@ -415,7 +418,8 @@ class FrGen:
         elif kind == 'traffic':
             h = r.choice([1, 2, 3, 9, 10, 11, 12])
             if role == 'atco':
-                m.add(c, f"trafic {N.n(h) if h != 12 else 'midi'}{' heures' if h != 12 else ''}",
+                clock = 'midi' if h == 12 else ('une heure' if h == 1 else f'{N.n(h)} heures')
+                m.add(c, f'trafic {clock}',
                       f"{N.n(r.choice([2, 3, 4, 5, 6, 8, 10]))} nautiques",
                       r.choice(['gauche vers droite', 'droite vers gauche', 'en sens opposé', 'même direction', 'en rapprochement']),
                       r.choice(TYPES), r.choice(['mille pieds plus haut', 'mille pieds plus bas', 'même niveau', 'altitude inconnue', 'cinq cents pieds plus bas']))
@@ -477,8 +481,10 @@ class FrGen:
                 m.add(f'on attend à {wpt}', c)
         elif kind == 'special':  # realistic edge cases: self-corrections, blocked calls, priority/urgency
             if role == 'atco':
-                fl_alt = r.choice([60, 80, 100, 120]) if ga else r.randrange(90, 360, 10)
-                h_a, h_b = r.randrange(10, 361, 10), r.randrange(10, 361, 10)
+                fl_opts = [v for v in ([60, 80, 100, 120] if ga else range(90, 360, 10)) if v != fl]
+                fl_alt = r.choice(fl_opts)
+                h_a = r.randrange(10, 361, 10)
+                h_b = r.choice([v for v in range(10, 361, 10) if v != h_a])
                 m.add(c, r.choice([
                     f'montez {N.level(fl)} correction {N.level(fl_alt)}',
                     f'tournez à droite {N.heading(h_a)} correction {N.heading(h_b)}',
@@ -488,7 +494,8 @@ class FrGen:
                     'reçu minimum carburant pas de retard prévu',
                 ]))
             else:
-                fl_alt = r.choice([50, 70, 90, 110]) if ga else r.randrange(80, 340, 10)
+                fl_opts = [v for v in ([50, 70, 90, 110] if ga else range(80, 340, 10)) if v != fl]
+                fl_alt = r.choice(fl_opts)
                 m.add(r.choice([
                     f'je monte {N.level(fl)} correction {N.level(fl_alt)}',
                     'répétez votre dernier message',

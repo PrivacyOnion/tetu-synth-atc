@@ -46,7 +46,7 @@ class VoicePool:
         self.speed = {}
         from collections import OrderedDict
         self.loaded = OrderedDict()
-        self.max_loaded = int(os.environ.get('ATC_MAX_VOICES', '24'))
+        self.max_loaded = int(os.environ.get('TSA_MAX_VOICES') or os.environ.get('ATC_MAX_VOICES', '24'))
 
     def touch(self, vo):
         """LRU of loaded ONNX sessions (each voice costs ~100-200 MB of RAM)"""
@@ -157,11 +157,36 @@ HOME_ACC = {'fr': [('fr', 85), ('native', 15)], 'ch': [('fr', 45), ('de', 40), (
             'dz': [('ar', 40), ('l2:ar', 20), ('fr', 40)], 'tn': [('ar', 40), ('l2:ar', 20), ('fr', 40)],
             'qa': [('ar', 25), ('l2:ar', 25), ('hi', 15), ('l2:hi', 15), ('native', 20)],
             'ae': [('ar', 20), ('l2:ar', 20), ('hi', 20), ('l2:hi', 15), ('native', 25)],
-            'lv': [('ru', 50), ('uk', 30), ('native', 20)], 'by': [('ru', 90), ('uk', 10)]}
-ATCO_ACC = {'LK': [('cs', 75), ('sk', 10), ('native', 10), ('pl', 5)],
-            'LSGG': [('fr', 65), ('de', 15), ('it', 5), ('native', 15)], 'LSGS': [('fr', 70), ('de', 15), ('native', 15)],
-            'LSZH': [('de', 70), ('fr', 10), ('it', 5), ('native', 15)], 'LFSB': [('fr', 55), ('de', 35), ('native', 10)],
-            'LF': [('fr', 85), ('native', 15)]}
+            'lv': [('ru', 50), ('uk', 30), ('native', 20)], 'by': [('ru', 90), ('uk', 10)],
+            'ro': [('ro', 85), ('native', 15)], 'hr': [('cs', 35), ('sk', 25), ('it', 15), ('de', 15), ('native', 10)],
+            'rs': [('ru', 35), ('cs', 35), ('ro', 15), ('native', 15)], 'is': [('sv', 45), ('da', 35), ('native', 20)],
+            'sg': [('native', 55), ('l2:zh', 30), ('hi', 15)]}
+ATCO_ACC = {
+    'LK': [('cs', 75), ('sk', 10), ('native', 10), ('pl', 5)],
+    'LSGG': [('fr', 65), ('de', 15), ('it', 5), ('native', 15)],
+    'LSGS': [('fr', 70), ('de', 15), ('native', 15)],
+    'LSZH': [('de', 70), ('fr', 10), ('it', 5), ('native', 15)],
+    'LSZB': [('de', 65), ('fr', 20), ('native', 15)],
+    'LSZA': [('it', 65), ('de', 15), ('fr', 10), ('native', 10)],
+    'LFSB': [('fr', 55), ('de', 35), ('native', 10)],
+    'LF': [('fr', 85), ('native', 15)],
+    'EG': [('native', 90), ('fr', 5), ('de', 5)],
+    'EI': [('native', 95), ('fr', 5)],
+    'ED': [('de', 80), ('native', 20)],
+    'LO': [('de', 85), ('native', 15)],
+    'EH': [('nl', 80), ('native', 20)],
+    'EB': [('fr', 45), ('nl', 45), ('native', 10)],
+    'EL': [('fr', 45), ('de', 40), ('native', 15)],
+    'LE': [('es', 85), ('native', 15)],
+    'LI': [('it', 85), ('native', 15)],
+    'LP': [('pt', 85), ('native', 15)],
+    'EP': [('pl', 85), ('native', 15)],
+    'EK': [('da', 80), ('native', 20)],
+    'ES': [('sv', 80), ('native', 20)],
+    'EF': [('fi', 80), ('native', 20)],
+    'LG': [('el', 85), ('native', 15)],
+    'LT': [('tr', 85), ('native', 15)],
+}
 
 
 def wchoice(rng, pairs):
@@ -182,7 +207,7 @@ def choose_accent(meta, cs_home, rng):
     if rng.random() < 0.65:  # balanced global mix of accents
         return wchoice(rng, BALANCED_EN)
     if role == 'atco':
-        key = 'LK' if sc.startswith('LK') else sc if sc in ATCO_ACC else 'LF'
+        key = sc if sc in ATCO_ACC else (sc[:2] if sc[:2] in ATCO_ACC else 'LF')
         return wchoice(rng, ATCO_ACC[key])
     if cs_home == 'eu':
         return rng.choices(EU_MIX, weights=EU_W)[0]

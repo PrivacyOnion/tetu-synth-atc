@@ -227,9 +227,16 @@ def _export_parquet(jsonl_path, parquet_path):
                     rows.append(json.loads(line))
     if not rows:
         return 0
-    table = pa.Table.from_pylist(rows)
+    # Avoid empty dicts inside struct columns (PyArrow cannot write zero-field structs to Parquet)
+    norm_rows = []
+    for r in rows:
+        r2 = dict(r)
+        if isinstance(r2.get('channel'), dict) and not r2['channel']:
+            r2['channel'] = None
+        norm_rows.append(r2)
+    table = pa.Table.from_pylist(norm_rows)
     pq.write_table(table, parquet_path)
-    return len(rows)
+    return len(norm_rows)
 
 
 def synthesize_en(records, out_dir, done_ids, save_clean=False):
@@ -305,11 +312,17 @@ def synthesize_fr(records, fr_pools, fr_by_spk, out_dir, done_ids, per_max=0.15,
         for it in todo:
             rng = np.random.default_rng([it['seed'], 2, attempt])
             split_pool = fr_pools[it['split']]
+            if not split_pool:
+                raise RuntimeError(f"No French speakers available for split '{it['split']}'; run scripts/select_refs.py first.")
             cands = [s for s in split_pool if s not in tried_spks[it['id']]] or split_pool
             spk = it['speaker_id'] if (attempt == 0 and it['speaker_id'] in cands) else cands[int(rng.integers(0, len(cands)))]
             tried_spks[it['id']].add(spk)
             ref_row = fr_by_spk[spk][0]
             ref_wav = os.path.join(P.VOX_REFS2_DIR, ref_row['file'])
+            if not os.path.exists(ref_wav):
+                raise FileNotFoundError(
+                    f"Missing French prompt WAV '{ref_wav}'. Extract prompts with: python scripts/select_refs.py vox_refs2 <parquet>"
+                )
             ex = float(rng.uniform(*rc['exag']))
             cfg = float(rng.uniform(*rc['cfg']))
             cid = f"{it['id']}_a{attempt}"
@@ -439,6 +452,8 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     styles = [s.strip() for s in args.styles.split(',') if s.strip()]
+    if not styles:
+        raise ValueError('At least one radio channel style must be specified via --styles')
     for st in styles:
         if st not in ('atco2', 'uwb', 'wild'):
             raise ValueError(f'Unsupported style: {st}')
@@ -446,6 +461,8 @@ def main(argv=None):
     if args.style_weights:
         parsed_w = [float(x.strip()) for x in args.style_weights.split(',') if x.strip()]
         if len(parsed_w) == len(styles):
+            if any(w < 0 for w in parsed_w) or sum(parsed_w) <= 0:
+                raise ValueError(f'Invalid --style-weights (must be non-negative with positive sum): {parsed_w}')
             style_weights = parsed_w
 
     os.makedirs(args.out, exist_ok=True)

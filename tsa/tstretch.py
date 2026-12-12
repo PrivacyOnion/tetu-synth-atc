@@ -12,8 +12,10 @@ RB = {
 
 
 def _atempo_chain(factor):
-    parts = []
     f = float(factor)
+    if f <= 0:
+        raise ValueError(f'atempo factor must be > 0, got {factor}')
+    parts = []
     while f > 2.0:
         parts.append('atempo=2.0000')
         f /= 2.0
@@ -34,5 +36,5 @@ def stretch(y, factor, engine='rb', sr=16000):
                         '-filter:a', flt, '-f', 's16le', '-ar', str(sr), '-ac', '1', 'pipe:1'],
                        input=pcm, capture_output=True)
     if p.returncode != 0:
-        raise RuntimeError(p.stderr.decode()[:300])
+        raise RuntimeError(p.stderr.decode(errors='replace')[:300])
     return np.frombuffer(p.stdout, dtype='<i2').astype(np.float32) / 32767

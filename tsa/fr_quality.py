@@ -68,7 +68,12 @@ def lev(a, b):
 
 
 def per(ref_tts, hyp):
-    r, h = _phones([ref_tts, hyp])
+    ref_p, hyp_p = _plain(ref_tts), _plain(hyp)
+    if not ref_p:
+        return 0.0 if not hyp_p else 1.0
+    if not hyp_p:
+        return 1.0
+    r, h = _phones([ref_p, hyp_p])
     return lev(r, h) / max(1, len(r))
 
 

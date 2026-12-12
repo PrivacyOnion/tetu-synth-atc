@@ -18,7 +18,10 @@ from phonemizer.separator import Separator
 import logging
 logging.getLogger('phonemizer').setLevel(logging.ERROR)
 
-SEG_ESPEAK = {'en': 'en-us', 'fr': 'fr-fr', 'cs': 'cs', 'de': 'de', 'it': 'it', 'es': 'es'}
+SEG_ESPEAK = {
+    'en': 'en-us', 'fr': 'fr-fr', 'cs': 'cs', 'de': 'de', 'it': 'it', 'es': 'es',
+    'nl': 'nl', 'pt': 'pt', 'pl': 'pl', 'sv': 'sv', 'da': 'da', 'el': 'el', 'tr': 'tr',
+}
 _backends = {}
 _SEP = Separator(phone='', word=' ')
 

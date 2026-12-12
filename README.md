@@ -31,7 +31,7 @@ flowchart LR
    - Grounded in **47 real European & Francophone airports** (27 French-capable across France, Switzerland, Belgium, Luxembourg + 20 European/UK hubs) with authentic runways, **513 unique real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
    - **76 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
-   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 73 French pronunciation respellings (`TTS_RESPELL`).
+   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 79 French pronunciation respellings (`TTS_RESPELL`).
    - Automated domain audits (`scripts/audit_text_fr.py`, `scripts/audit_text_en.py`) validating invariants across thousands of generated EN/FR utterances (`--strict` CI exit code).
 
 2. **Phonological Transfer & Multi-Accent Speech (`tsa/voices.py`, `tsa/gen4.py`)**
@@ -90,7 +90,7 @@ Example metadata sidecar entry (produced by `scripts/run_lot.py` / `radio4.py`):
     "receiver": "sdr",
     "speech_span": [0.24, 3.18]
   },
-  "version": "v5.2"
+  "version": "v1.3.0"
 }
 ```
 
@@ -129,7 +129,7 @@ tetu-synth-atc/
 │   ├── gen4.py               # English Piper/VITS ONNX synthesis & prosody
 │   ├── fr_post.py            # French trim, breath removal & atempo pacing
 │   ├── fr_quality.py         # French ASR, espeak PER & DNSMOS scoring
-│   ├── radio4.py             # Physical VHF AM channel model (ATCO2 & UWB)
+│   ├── radio4.py             # Physical VHF AM channel model (ATCO2, UWB & Wild OOD)
 │   ├── metrics4.py           # Signal-level metrics & WER normalization
 │   ├── audit_audio.py        # Prosody, F0, pause & decay auditing
 │   ├── tstretch.py           # ffmpeg atempo / Rubber Band wrapper
@@ -143,20 +143,24 @@ tetu-synth-atc/
 │   ├── chan_tune.py          # Channel noise & DNSMOS distribution tuner
 │   ├── chan_check.py         # Quick channel diagnostics
 │   ├── gen_en_bank.py        # Generate 140-voice English calibration bank
-│   ├── select_refs.py        # VoxPopuli FR radio-likeness prompt selector
+│   ├── select_refs.py        # VoxPopuli FR radio-likeness prompt selector (--merge-csv)
 │   ├── screen_speakers.py    # Screen Piper speakers (WER / DNSMOS / spp)
 │   ├── get_models.py         # Download Piper ONNX models from catalog
-│   ├── audit_text_fr.py      # Run 10 domain invariants on 3,000 FR texts
+│   ├── audit_text_fr.py      # Strict domain invariant audit on FR texts
+│   ├── audit_text_en.py      # Strict domain invariant audit on EN texts
 │   ├── run_audit.py          # Prosody/rhythm batch audit
-│   └── eval_accents.py       # Accent intelligibility evaluation
+│   ├── eval_accents.py       # Accent intelligibility evaluation
+│   └── ci_workflow.yml       # Ready-to-enable GitHub Actions CI workflow
 ├── data/                     # Lightweight metadata & spectral references
 │   ├── model_list.txt        # 56 Piper ONNX voice models (sherpa-onnx catalog)
 │   ├── speakers.json         # Screened speaker catalog (412 EN + 129 FR)
 │   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (315 -> 163 pool, 51F / 112M)
 │   └── ref/                  # Compressed reference LTAS statistics
 ├── tests/
-│   └── test_smoke.py         # Fast offline smoke tests (grammar, invariants, radio4)
+│   ├── test_smoke.py         # Fast offline smoke tests (grammar, invariants, radio4)
+│   └── test_unit.py          # Comprehensive offline pytest suite (29 tests)
 ├── AGENT.md                  # Engineering conventions & known limits
+├── pyproject.toml            # Package metadata & optional dependency extras
 ├── requirements.txt          # Python dependencies
 └── LICENSE                   # MIT License
 ```
@@ -205,7 +209,8 @@ python3 -m venv venv_cb
 
 ```bash
 python3 tests/test_smoke.py
-python3 scripts/audit_text_fr.py 3000 --strict
+python3 scripts/audit_text_fr.py 5000 --strict
+python3 scripts/audit_text_en.py 5000 --strict
 pytest -v
 ```
 
@@ -236,7 +241,7 @@ python3 scripts/generate_dataset.py --out output/demo --num-en 100 --num-fr 100 
 python3 scripts/generate_dataset.py --out output/tsa_v1 --num-en 2000 --num-fr 2000 --resume --export-parquet
 ```
 
-### 4. Download Piper Models & Run Calibration
+### 5. Download Piper Models & Run Calibration
 
 > **Prerequisites**: ensure the Hugging Face ASR models listed in [External Models & Data Requirements](#external-models--data-requirements) are cached locally before setting `HF_HUB_OFFLINE=1`, and place `atco2.parquet` / `uwb_test.parquet` in `./evaldata` (or `$TSA_EVAL_DIR`).
 
@@ -304,7 +309,7 @@ All paths default relative to the repository root and can be overridden via `TSA
 
 ### Completed (`v1.0.0 → v1.3.0`)
 - [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
-- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 25-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits (`force_speaker` enforced for both EN & FR), resumable JSONL manifests, and Parquet export.
+- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 29-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits (`force_speaker` enforced for both EN & FR), resumable JSONL manifests, and Parquet export.
 - [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
 - [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 47 real airports (27 francophone + 20 European/UK hubs), 513 unique real waypoints + procedural 5-letter fixes in both EN and FR, 76 airlines, multi-shard `select_refs.py`, `scripts/audit_text_en.py`, and renamed `scripts/run_lot.py`.
 - [x] **Quantitative Calibration Verification & 3× FR Speaker Pool (`v1.3.0`)**: verified ATCO2 (`0.45 dB LTAS`, `79.0% vs 79.5% WER`), UWB `bad=0.20` (`0.96 dB LTAS`, `79.6% vs 80.6% WER`, `62% vs 60% Very Hard`), `wild` OOD benchmark (`75.3% WER`, `SIG p10=1.25`), expanded VoxPopuli FR pool from **54 → 163 screened speakers** (315 unique, 51 F / 112 M), and added incremental `--merge-csv` support to `scripts/select_refs.py`.

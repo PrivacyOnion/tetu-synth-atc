@@ -847,14 +847,20 @@ class Gen:
         if kind == 'report':
             self._cs(u, cs, lang); u.brk()
             if fr:
-                u.w(r.choice(['établi', 'établi ils', 'en finale', 'vent arrière', 'prêt au départ', 'piste dégagée',
-                              'en vue de la piste', 'stable', 'remise de gaz']))
-                if r.random() < 0.5:
+                rep = r.choice(['établi', 'établi ils', 'en finale', 'vent arrière', 'prêt au départ', 'piste dégagée',
+                                'en vue de la piste', 'stable', 'remise de gaz'])
+                u.w(rep)
+                if rep == 'stable':
+                    u.extend(self.fl('fr', swiss)[0])
+                elif rep in ('établi', 'établi ils', 'en finale', 'vent arrière', 'prêt au départ') and r.random() < 0.6:
                     u.extend(self.rwy(sc, 'fr'))
             else:
-                u.w(r.choice(['established', 'established localizer', 'on final', 'downwind', 'ready for departure',
-                              'runway vacated', 'field in sight', 'going around', 'level', 'passing']))
-                if r.random() < 0.5:
+                rep = r.choice(['established', 'established localizer', 'on final', 'downwind', 'ready for departure',
+                                'runway vacated', 'field in sight', 'going around', 'level', 'passing'])
+                u.w(rep)
+                if rep in ('level', 'passing'):
+                    u.extend(self.fl('en', swiss)[0])
+                elif rep in ('established', 'established localizer', 'on final', 'downwind', 'ready for departure') and r.random() < 0.6:
                     u.extend(self.rwy(sc, 'en'))
             return kind
         if kind == 'readback':
@@ -873,8 +879,12 @@ class Gen:
         maybe_greet_first()
         self._instruction(u, kind, sc, lang, swiss, readback=False)
         if r.random() < 0.25 and kind not in ('contact',):
-            u.brk()
-            self._instruction(u, r.choice(['squawk', 'qnh', 'speed', 'direct', 'heading']), sc, lang, swiss, readback=False)
+            extra_kinds = [k for k in ('squawk', 'qnh', 'speed', 'direct', 'heading') if k != kind]
+            if 'speed' in u.transcript() or 'vitesse' in u.transcript():
+                extra_kinds = [k for k in extra_kinds if k != 'speed']
+            if extra_kinds:
+                u.brk()
+                self._instruction(u, r.choice(extra_kinds), sc, lang, swiss, readback=False)
         return kind
 
     def _misc(self, u, sc, lang, swiss, role):
@@ -890,9 +900,11 @@ class Gen:
                 if c in ('prêt au départ', 'confirmez autorisé atterrissage', 'demandons un posé décollé') and r.random() < 0.7:
                     u.extend(self.rwy(sc, 'fr'))
             else:
-                c = r.choice(['traffic in sight', 'looking out for traffic', 'confirm cleared to land', 'unable', 'say again the frequency',
-                              'request touch and go', 'runway vacated', 'ready for departure', 'request vacate right', 'number two',
-                              'with you', 'request frequency change', 'turbulence request higher level'])
+                c = r.choice(['traffic in sight', 'looking out for traffic', 'looking out for number one',
+                              'confirm cleared to land', 'unable', 'say again the frequency',
+                              'request touch and go', 'runway vacated', 'ready for departure', 'request vacate right',
+                              'number two', 'with you', 'request frequency change', 'turbulence request higher level',
+                              'pan pan pan pan requesting priority approach', 'minimum fuel requesting direct approach'])
                 u.w(c)
                 if c in ('ready for departure', 'confirm cleared to land', 'request touch and go') and r.random() < 0.7:
                     u.extend(self.rwy(sc, 'en'))
@@ -933,7 +945,11 @@ class Gen:
                 u.w(r.choice(['mise en route approuvée', 'repoussage approuvé face au sud', 'repoussage approuvé face au nord', 'mise en route et repoussage approuvés']))
                 if r.random() < 0.5: u.brk().extend(self.qnh('fr', swiss))
             else:
-                u.w('montez').extend(self.fl('fr', swiss)[0]).w('correction').extend(self.fl('fr', swiss)[0])
+                f1, v1 = self.fl('fr', swiss)
+                f2, v2 = self.fl('fr', swiss)
+                while v2 == v1:
+                    f2, v2 = self.fl('fr', swiss)
+                u.w('montez').extend(f1).w('correction').extend(f2)
             return
         if c == 'report':
             u.w(r.choice(['report final', 'report downwind', 'report established', 'report position', 'report field in sight', 'report on base']))
@@ -942,7 +958,7 @@ class Gen:
             u.w(r.choice(['join right hand downwind', 'join left hand downwind', 'join final', 'join base'])).extend(self.rwy(sc, 'en'))
             if r.random() < 0.5: u.brk().w('report downwind')
         elif c == 'follow':
-            u.w(r.choice(['number two', 'number three', 'number one'])).brk().w(r.choice(['follow the traffic on final', 'traffic on short final', 'follow the airbus on final', 'looking out for number one']))
+            u.w(r.choice(['number two', 'number three'])).brk().w(r.choice(['follow the traffic on final', 'traffic on short final', 'follow the airbus on final']))
         elif c == 'behind':
             u.w('behind the landing traffic line up').extend(self.rwy(sc, 'en')).w('behind')
         elif c == 'hold':
@@ -954,7 +970,7 @@ class Gen:
             u.w(r.choice(['vacate left', 'vacate right', 'vacate when able', 'backtrack runway', 'vacate via']))
             if u.toks[-1][0].endswith('runway'):
                 u.extend(self.rwy(sc, 'en')[1:])
-            elif r.random() < 0.6:
+            elif u.toks[-1][0].endswith('via') or r.random() < 0.6:
                 u.w('via' if not u.toks[-1][0].endswith('via') else '').extend(L())
         elif c == 'touchgo':
             u.w(r.choice(['touch and go approved', 'cleared touch and go'])).extend(self.rwy(sc, 'en'))
@@ -973,13 +989,17 @@ class Gen:
         else:
             mode = r.choice(['corr', 'corr', 'blocked', 'pan', 'fuel'])
             if mode == 'corr':
-                u.w('climb').extend(self.fl('en', swiss)[0]).w('correction').extend(self.fl('en', swiss)[0])
+                f1, v1 = self.fl('en', swiss)
+                f2, v2 = self.fl('en', swiss)
+                while v2 == v1:
+                    f2, v2 = self.fl('en', swiss)
+                u.w('climb').extend(f1).w('correction').extend(f2)
             elif mode == 'blocked':
                 u.w(r.choice(['blocked say again', 'two stations transmitting say again', 'station calling say again callsign']))
             elif mode == 'pan':
-                u.w(r.choice(['pan pan pan pan requesting priority approach', 'roger pan pan cleared direct final']))
+                u.w(r.choice(['roger pan pan cleared direct final', 'roger pan pan priority approach approved']))
             else:
-                u.w(r.choice(['minimum fuel requesting direct approach', 'roger minimum fuel no delay expected']))
+                u.w(r.choice(['roger minimum fuel no delay expected', 'roger minimum fuel cleared direct final']))
 
     def _instruction(self, u, kind, sc, lang, swiss, readback):
         r = self.r

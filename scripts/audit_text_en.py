@@ -49,6 +49,18 @@ while len(samples) < N:
         flag('acronym spelled out in transcript', txt)
     if re.search(r'\b(none|null|undefined)\b', txt):
         flag('placeholder word leaked', txt)
+    if re.search(r'\bvacate via$', txt):
+        flag('dangling vacate via', txt)
+    if re.search(r'\b(level|passing)$', txt) and not txt.endswith(('same level', 'higher level', 'lower level')):
+        flag('dangling level/passing', txt)
+    if 'free speed speed' in txt or 'runway vacated runway' in txt:
+        flag('contradictory or duplicate phrase', txt)
+    if re.search(r'\b(flight level [\w ]+) correction \1\b', txt):
+        flag('identical self-correction', txt)
+    if meta['role'] == 'atco' and ('pan pan pan pan requesting' in txt or 'minimum fuel requesting' in txt):
+        flag('pilot emergency phrase spoken by atco', txt)
+    if meta['role'] == 'pilot' and ('roger pan pan' in txt or 'roger minimum fuel' in txt):
+        flag('atco emergency ack spoken by pilot', txt)
 
 for k, v in flags.most_common():
     print(f'{v:5d}  {k:40s} e.g. {ex[k][0]}')
