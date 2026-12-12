@@ -135,7 +135,7 @@ def _fr_phon(w):
 
 def norm_words(s, lang):
     import re, unicodedata
-    s = s.lower().replace("'", ' ').replace('’', ' ').replace('-', ' ')
+    s = s.lower().replace("'", ' ').replace('’', ' ').replace('-', ' ').replace('œ', 'oe').replace('æ', 'ae')
     if lang == 'fr':
         s = re.sub(r'\d', lambda m: ' ' + _FR_NUM[m.group(0)] + ' ', s)
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()

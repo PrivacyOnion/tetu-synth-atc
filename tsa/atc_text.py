@@ -5,6 +5,7 @@ Transcript: lowercase words, numbers spelled out, no punctuation (like ATCO2 / U
 A token with word '' and tts ',' is a prosodic break (pause) that does not appear in the transcript.
 """
 import random
+import re
 
 # ------------------------------------------------------------------ alphabets / numbers
 NATO = dict(a='alfa', b='bravo', c='charlie', d='delta', e='echo', f='foxtrot', g='golf', h='hotel', i='india',
@@ -110,7 +111,7 @@ SCENARIOS = [
     dict(name='LSGS', country='ch', fr=0.7, swiss=True, w=5,
          fac={'twr': ('sion tower', 'sion tour'), 'gnd': ('sion ground', 'sion sol'), 'app': ('sion approach', 'sion approche'), 'ctl': ('swiss radar', 'genève radar')},
          rwy=['zero seven', 'two five'], dest=['geneva', 'zurich', 'bern', 'lugano', 'annecy'],
-         wpt=['sierra one', 'martigny', 'sion', 'bex', 'saxon', 'ardon', 'riddes', 'grône', 'sitex', 'mopod'],
+         wpt=['sierra one', 'martigny', 'sion', 'bex', 'saxon', 'ardon', 'riddes', 'grone', 'sitex', 'mopod'],
          ),
     dict(name='LFPG', country='fr', fr=0.6, swiss=False, w=10,
          fac={'twr': ('de gaulle tower', 'de gaulle tour'), 'gnd': ('de gaulle ground', 'de gaulle sol'), 'del': ('de gaulle delivery', 'de gaulle prévol'),
@@ -406,8 +407,8 @@ def sample_wpt(sc, r, p_synth=0.18):
 
 GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'fr': [('bonjour', 'fr', 'bonjour'), ('bonsoir', 'fr', 'bonsoir'), ('salut', 'fr', 'salut')],
-    'fr_bye': [('au revoir', 'fr', 'au revoir'), ('bonne journée', 'fr', 'bonne journée'), ('bonne soirée', 'fr', 'bonne soirée'),
-               ('merci', 'fr', 'merci'), ('salut', 'fr', 'salut'), ('à plus', 'fr', 'à plus'), ('bon vol', 'fr', 'bon vol')],
+    'fr_bye': [('au revoir', 'fr', 'au revoir'), ('bonne journee', 'fr', 'bonne journée'), ('bonne soiree', 'fr', 'bonne soirée'),
+               ('merci', 'fr', 'merci'), ('salut', 'fr', 'salut'), ('a plus', 'fr', 'à plus'), ('bon vol', 'fr', 'bon vol')],
     'cz': [('dobry den', 'cs', 'dobrý den'), ('ahoj', 'cs', 'ahoj'), ('hezky den', 'cs', 'hezký den')],
     'cz_bye': [('ahoj', 'cs', 'ahoj'), ('diky', 'cs', 'díky'), ('na shledanou', 'cs', 'na shledanou'), ('hezky vecer', 'cs', 'hezký večer')],
     'ch_de': [('gruezi', 'de', 'grüezi'), ('gruezi mitenand', 'de', 'grüezi mitenand'), ('hoi', 'de', 'hoi')],
@@ -471,7 +472,7 @@ class Gen:
         self.aw = [a[2] for a in AIRLINES]
 
     # ----------------------------------------------------------- number helpers (return Utt token lists)
-    def digits(self, s, lang, swiss=False, allow_group=True):
+    def digits(self, s, lang, swiss=False, allow_group=True, allow_double=True):
         """spell a digit string; in EN/FR mostly digit by digit"""
         r = self.r
         out = []
@@ -505,7 +506,7 @@ class Gen:
                 run += 1
             word = EN_DIG[d]
             tts = {3: 'tree', 5: 'fife', 9: 'niner'}.get(d, word) if r.random() < (0.25 if d == 9 else 0.06) else word
-            if run >= 2 and r.random() < 0.12:
+            if allow_double and run >= 2 and r.random() < 0.12:
                 pre = 'double' if run == 2 else 'triple'
                 out.append((pre + ' ' + word, 'en', pre + ' ' + tts))
                 i += min(run, 3)
@@ -609,9 +610,18 @@ class Gen:
             return self.digits(str(v), 'fr', allow_group=False) + [('nœuds', 'fr', 'nœuds')]
         return self.digits(str(v), 'en', allow_group=False) + [('knots', 'en', 'knots')]
 
-    def freq(self, lang, swiss):
+    def freq(self, lang, swiss, unit=None):
         r = self.r
-        mhz = r.randint(118, 136)
+        if unit == 'gnd':
+            mhz = 121 if r.random() < 0.8 else 122
+        elif unit == 'twr':
+            mhz = r.choices([118, 119, 120], weights=[45, 35, 20])[0]
+        elif unit == 'ctl':
+            mhz = r.randint(124, 136)
+        elif unit in ('app', 'dep'):
+            mhz = r.randint(119, 135)
+        else:
+            mhz = r.randint(118, 136)
         k = r.choice(['000', '050', '100', '125', '150', '175', '200', '250', '275', '300', '325', '350', '400', '450', '500',
                       '525', '550', '600', '625', '650', '700', '725', '750', '800', '805', '815', '825', '850', '900', '950', '975'])
         k2 = k.rstrip('0') if r.random() < 0.6 else k
@@ -626,10 +636,10 @@ class Gen:
                 return [(f'{left} {dec} {right}', 'fr', f'{left} {dec} {right}')]
             return self.digits(str(mhz), 'fr', allow_group=False) + [(dec, 'fr', dec)] + self.digits(k2, 'fr', allow_group=False)
         dec = r.choices(['decimal', 'point', ''], weights=[60, 25, 15])[0]
-        out = self.digits(str(mhz), 'en', allow_group=False)
+        out = self.digits(str(mhz), 'en', allow_group=False, allow_double=False)
         if dec:
             out.append((dec, 'en', dec))
-        return out + self.digits(k2, 'en', allow_group=False)
+        return out + self.digits(k2, 'en', allow_group=False, allow_double=False)
 
     def qnh(self, lang, swiss):
         r = self.r
@@ -707,9 +717,12 @@ class Gen:
         # code switching / greetings / closings
         loc = _LOC_GREET.get(sc['country'], 'en')
         txt_tokens = u.toks
+        _BYE_MARKERS = ('bye', 'good day', 'thank you', 'au revoir', 'merci', 'bon vol', 'tschuess', 'danke', 'gracias', 'grazie', 'ciao', 'adios', 'arrivederci', 'shledanou', 'wiedersehen', 'luego')
         if lang == 'en' and r.random() < (0.10 if loc == 'fr' else 0.16):
-            g = r.choice(GREET[loc + '_bye'])
-            u.brk().w(g[0], g[1], g[2])
+            cur_txt = u.transcript()
+            if not any(m in cur_txt for m in _BYE_MARKERS):
+                g = r.choice(GREET[loc + '_bye'])
+                u.brk().w(g[0], g[1], g[2])
         meta = dict(scenario=sc['name'], lang=lang, role=role, kind=kind, callsign=cs['text'], cs_home=cs['home'], cs_kind=cs['kind'])
         langs = {t[1] for t in u.toks if t[0]}
         meta['code_switch'] = len(langs - {lang}) > 0
@@ -878,7 +891,7 @@ class Gen:
         self._cs(u, cs, lang); u.brk()
         maybe_greet_first()
         self._instruction(u, kind, sc, lang, swiss, readback=False)
-        if r.random() < 0.25 and kind not in ('contact',):
+        if r.random() < 0.25 and kind in ('climb', 'descend', 'heading', 'direct', 'speed', 'approach', 'initial'):
             extra_kinds = [k for k in ('squawk', 'qnh', 'speed', 'direct', 'heading') if k != kind]
             if 'speed' in u.transcript() or 'vitesse' in u.transcript():
                 extra_kinds = [k for k in extra_kinds if k != 'speed']
@@ -924,7 +937,10 @@ class Gen:
                 u.w("derrière le trafic à l'atterrissage alignez-vous").extend(self.rwy(sc, 'fr')).w('derrière')
             elif c == 'hold':
                 u.w(r.choice(['maintenez avant la piste', 'maintenez position', 'maintenez au point d\'arrêt']))
-                if not u.toks[-1][0].endswith('position'): u.extend(self.rwy(sc, 'fr')[1:])
+                if u.toks[-1][0].endswith('piste'):
+                    u.extend(self.rwy(sc, 'fr')[1:])
+                elif not u.toks[-1][0].endswith('position'):
+                    u.extend(self.rwy(sc, 'fr'))
             elif c == 'cross':
                 u.w('traversez la').extend(self.rwy(sc, 'fr'))
             elif c == 'vacate':
@@ -940,7 +956,7 @@ class Gen:
                 u.w(r.choice(['au revoir', 'bon vol', '']))
             elif c == 'expect':
                 u.w(r.choice(['prévoyez approche ils', 'prévoyez guidage radar pour approche ils', 'prévoyez approche rnp'])).extend(self.rwy(sc, 'fr'))
-                u.toks = [(w, l, t.replace('ils', 'i l s').replace('rnp', 'r n p')) for (w, l, t) in u.toks]
+                u.toks = [(w, l, re.sub(r'\bils\b', 'i l s', re.sub(r'\brnp\b', 'r n p', t))) for (w, l, t) in u.toks]
             elif c == 'startup':
                 u.w(r.choice(['mise en route approuvée', 'repoussage approuvé face au sud', 'repoussage approuvé face au nord', 'mise en route et repoussage approuvés']))
                 if r.random() < 0.5: u.brk().extend(self.qnh('fr', swiss))
@@ -982,7 +998,7 @@ class Gen:
             u.w(r.choice(['bye bye', 'good bye', 'good day', '']))
         elif c == 'expect':
             u.w(r.choice(['expect ils approach', 'expect vectors for ils approach', 'expect rnp approach'])).extend(self.rwy(sc, 'en'))
-            u.toks = [(w, l, t.replace('ils', 'I L S').replace('rnp', 'R N P')) for (w, l, t) in u.toks]
+            u.toks = [(w, l, re.sub(r'\bils\b', 'I L S', re.sub(r'\brnp\b', 'R N P', t))) for (w, l, t) in u.toks]
         elif c == 'startup':
             u.w(r.choice(['start up approved', 'push back approved facing south', 'push back approved facing north', 'push and start approved']))
             if r.random() < 0.5: u.brk().extend(self.qnh('en', swiss))
@@ -995,6 +1011,7 @@ class Gen:
                     f2, v2 = self.fl('en', swiss)
                 u.w('climb').extend(f1).w('correction').extend(f2)
             elif mode == 'blocked':
+                u.toks.clear()
                 u.w(r.choice(['blocked say again', 'two stations transmitting say again', 'station calling say again callsign']))
             elif mode == 'pan':
                 u.w(r.choice(['roger pan pan cleared direct final', 'roger pan pan priority approach approved']))
@@ -1061,16 +1078,16 @@ class Gen:
                 if not rb:
                     u.w(r.choice(['contactez', 'contactez', 'appelez', 'rappelez']))
                     u.extend(self.facility(sc, key, 'fr'))
-                    u.w(r.choice(['sur', ''])).extend(self.freq('fr', swiss)).brk()
+                    u.w(r.choice(['sur', ''])).extend(self.freq('fr', swiss, unit=key)).brk()
                     u.w(r.choice(['au revoir', 'bonne journée', 'bonne soirée', 'bon vol', '']))
                 else:
-                    u.extend(self.freq('fr', swiss)).w(r.choice(['au revoir', 'merci au revoir', 'bonne journée', '']))
+                    u.extend(self.freq('fr', swiss, unit=key)).w(r.choice(['au revoir', 'merci au revoir', 'bonne journée', '']))
             else:
                 if not rb:
-                    u.w('contact').extend(self.facility(sc, key, 'en')).extend(self.freq('en', swiss)).brk()
+                    u.w('contact').extend(self.facility(sc, key, 'en')).extend(self.freq('en', swiss, unit=key)).brk()
                     u.w(r.choice(['good bye', 'bye bye', 'bye', 'good day', '']))
                 else:
-                    u.extend(self.freq('en', swiss)).w(r.choice(['bye', 'good bye', 'bye bye', 'thank you', '']))
+                    u.extend(self.freq('en', swiss, unit=key)).w(r.choice(['bye', 'good bye', 'bye bye', 'thank you', '']))
         elif kind == 'land':
             if fr:
                 if not rb:
@@ -1139,10 +1156,10 @@ class Gen:
         elif kind == 'approach':
             if fr:
                 u.w(r.choice(['autorisé approche ils', 'autorisé approche rnp', 'rappelez établi', 'autorisé approche'])).extend(self.rwy(sc, 'fr'))
-                u.toks = [(w, l, t.replace('ils', 'i l s').replace('rnp', 'r n p')) for (w, l, t) in u.toks]
+                u.toks = [(w, l, re.sub(r'\bils\b', 'i l s', re.sub(r'\brnp\b', 'r n p', t))) for (w, l, t) in u.toks]
             else:
                 u.w(r.choice(['cleared ils approach', 'cleared for ils approach', 'cleared rnp approach', 'report established'])).extend(self.rwy(sc, 'en'))
-                u.toks = [(w, l, t.replace('ils', 'I L S').replace('rnp', 'R N P')) for (w, l, t) in u.toks]
+                u.toks = [(w, l, re.sub(r'\bils\b', 'I L S', re.sub(r'\brnp\b', 'R N P', t))) for (w, l, t) in u.toks]
         elif kind == 'initial':
             if fr:
                 u.w('identifié').brk().extend(self.qnh('fr', swiss))

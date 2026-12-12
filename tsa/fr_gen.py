@@ -170,6 +170,14 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     'xray': 'Ixe-ré', 'yankee': 'Yanki', 'zulu': 'Zoulou', 'foxtrot': 'Foxtrotte',
     # acronyms and loan words
     'qnh': 'Q N H', 'ils': 'I L S', 'rnp': 'R N P', 'atr': 'A T R', 'vor': 'VOR', 'squawk': 'Skouok', 'ok': 'okay',
+    'localizer': 'localaïzeur', 'standby': 'stèndbaï', 'piper': 'païpeur',
+}
+DEST_FR = {
+    'algiers': 'alger', 'athens': 'athènes', 'barcelona': 'barcelone', 'basel': 'bâle', 'bern': 'berne',
+    'catania': 'catane', 'copenhagen': 'copenhague', 'dubai': 'dubaï', 'frankfurt': 'francfort', 'geneva': 'genève',
+    'hamburg': 'hambourg', 'krakow': 'cracovie', 'liege': 'liège', 'lisbon': 'lisbonne', 'london': 'londres',
+    'moscow': 'moscou', 'pointe a pitre': 'pointe à pitre', 'singapore': 'singapour', 'thessaloniki': 'thessalonique',
+    'vienna': 'vienne', 'warsaw': 'varsovie',
 }
 NATO = T.NATO
 CAPITALISE = set()
@@ -467,9 +475,11 @@ class FrGen:
                                     f'procédez direct {wpt}', '']))
         elif kind == 'startup':
             if role == 'pilot':
+                dest_raw = r.choice(sc['dest'])
+                dest_fr = DEST_FR.get(dest_raw, dest_raw)
                 m.add(fac('del') if 'del' in sc['fac'] else fac('gnd'), cs['first'], 'bonjour',
                       f"au parking {NATO[r.choice('abcdefgk')]} {N.n(r.randint(1, 40))}",
-                      f"demande mise en route pour {r.choice(sc['dest'])}",
+                      f"demande mise en route pour {dest_fr}",
                       f"information {NATO[r.choice('abcdefghijklmnopqrstuvwxyz')]}")
             else:
                 m.add(c, 'mise en route approuvée', N.qnh(q) if r.random() < 0.5 else '',
@@ -485,14 +495,18 @@ class FrGen:
                 fl_alt = r.choice(fl_opts)
                 h_a = r.randrange(10, 361, 10)
                 h_b = r.choice([v for v in range(10, 361, 10) if v != h_a])
-                m.add(c, r.choice([
+                msg_choice = r.choice([
                     f'montez {N.level(fl)} correction {N.level(fl_alt)}',
                     f'tournez à droite {N.heading(h_a)} correction {N.heading(h_b)}',
                     'station appelante répétez votre indicatif',
                     'deux stations en même temps répétez',
                     f'reçu pan pan priorité approche {N.runway(rw)}',
                     'reçu minimum carburant pas de retard prévu',
-                ]))
+                ])
+                if msg_choice.startswith(('station appelante', 'deux stations')):
+                    m.add(msg_choice)
+                else:
+                    m.add(c, msg_choice)
             else:
                 fl_opts = [v for v in ([50, 70, 90, 110] if ga else range(80, 340, 10)) if v != fl]
                 fl_alt = r.choice(fl_opts)

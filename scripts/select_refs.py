@@ -68,11 +68,24 @@ def main(argv=None):
         print(f'shard {p_idx + 1}/{len(parquets)} ({os.path.basename(pq_path)}): {n_shard} segments', flush=True)
     print('total segments', len(rows), flush=True)
 
+    prev_rows = []
+    prev_scores = {}
+    if args.merge_csv and os.path.exists(args.merge_csv):
+        with open(args.merge_csv, encoding='utf-8') as f:
+            prev_rows = list(csv.DictReader(f))
+        for pr in prev_rows:
+            spk_id = str(pr['spk'])
+            sc = float(pr['score'])
+            if spk_id not in prev_scores or sc > prev_scores[spk_id]:
+                prev_scores[spk_id] = sc
+
     out = []
     if rows:
         def z(k):
             v = np.array([r[k] for r in rows], float)
-            v = np.where(np.isfinite(v), v, np.nanmedian(v))
+            fin = v[np.isfinite(v)]
+            fill = float(np.median(fin)) if len(fin) else 0.0
+            v = np.where(np.isfinite(v), v, fill)
             return (v - v.mean()) / (v.std() + 1e-9)
 
         score = 1.0 * z('art_rate') + 0.6 * z('syl_rate') - 1.0 * z('f0_sd') - 0.5 * z('f0_rng') - 0.6 * z('pause_frac') \
@@ -112,15 +125,14 @@ def main(argv=None):
                 r.update(sig=float(q['sig_mos']), bak=float(q['bak_mos']), ovrl=float(q['ovrl_mos']), seg_dur=len(seg) / 16000)
                 g = 'f' if r['gender'] == 'female' else 'm'
                 name = f'vox2_{spk}_{g}.wav'
-                if not args.no_wav:
-                    sf.write(os.path.join(out_dir, name), seg, 16000, subtype='PCM_16')
+                wav_out = os.path.join(out_dir, name)
+                if not args.no_wav and (spk not in prev_scores or float(r['score']) > prev_scores[spk] or not os.path.exists(wav_out)):
+                    sf.write(wav_out, seg, 16000, subtype='PCM_16')
                 r['file'] = name
                 out.append(r)
 
-    if args.merge_csv and os.path.exists(args.merge_csv):
-        with open(args.merge_csv, encoding='utf-8') as f:
-            prev = list(csv.DictReader(f))
-        out = merge_catalogs(prev, out)
+    if prev_rows:
+        out = merge_catalogs(prev_rows, out)
     else:
         out.sort(key=lambda r: -float(r['score']))
 

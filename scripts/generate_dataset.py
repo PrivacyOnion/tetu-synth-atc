@@ -20,6 +20,7 @@ import csv
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 
@@ -163,16 +164,32 @@ def build_plan(num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2
         })
         en_count += 1
 
-    # ---- French plan
+    # ---- French plan (honors p_female gender ratio while remaining strictly speaker-disjoint per split)
+    p_female = float(DEFAULT_FR_RECIPE.get('p_female', 0.35))
     n_fr_val = int(round(num_fr * val_ratio)) if fr_val_spks else 0
     fr_splits = ['val'] * n_fr_val + ['train'] * (num_fr - n_fr_val)
     rng.shuffle(fr_splits)
+    fr_by_gender = {
+        sp: {
+            'female': [s for s in pool if fr_by_spk[s][0].get('gender') == 'female'],
+            'male': [s for s in pool if fr_by_spk[s][0].get('gender') != 'female'],
+        }
+        for sp, pool in (('train', fr_train_spks), ('val', fr_val_spks))
+    }
+    fr_g_idx = {('train', 'female'): 0, ('train', 'male'): 0, ('val', 'female'): 0, ('val', 'male'): 0}
     for i in range(num_fr):
         s_seed = seed * 1000 + 500_000 + i
         s = F.sample(s_seed)
         sp = fr_splits[i]
         spk_pool = fr_val_spks if sp == 'val' else fr_train_spks
-        spk_id = spk_pool[i % len(spk_pool)] if spk_pool else f'fr_{sp}_{i}'
+        if spk_pool:
+            want_g = 'female' if rng.random() < p_female else 'male'
+            g_pool = fr_by_gender[sp][want_g] or spk_pool
+            gi = fr_g_idx[(sp, want_g)]
+            spk_id = g_pool[gi % len(g_pool)]
+            fr_g_idx[(sp, want_g)] = gi + 1
+        else:
+            spk_id = f'fr_{sp}_{i}'
         ref_file = fr_by_spk[spk_id][0]['file'] if spk_id in fr_by_spk else ''
         style = _pick_style(i)
         records.append({
@@ -193,6 +210,7 @@ def build_plan(num_en, num_fr, styles, style_weights=None, val_ratio=0.1, seed=2
     verify_speaker_disjoint(records)
     return {
         'records': records,
+        'en_pools': {'train': en_train, 'val': en_val},
         'fr_pools': {'train': fr_train_spks, 'val': fr_val_spks},
         'fr_by_spk': fr_by_spk,
     }
@@ -239,7 +257,7 @@ def _export_parquet(jsonl_path, parquet_path):
     return len(norm_rows)
 
 
-def synthesize_en(records, out_dir, done_ids, save_clean=False):
+def synthesize_en(records, en_pools, out_dir, done_ids, max_attempts=4, save_clean=False):
     import soundfile as sf
     from tsa import gen4 as G
 
@@ -250,21 +268,36 @@ def synthesize_en(records, out_dir, done_ids, save_clean=False):
             continue
         wav_dir = os.path.join(out_dir, rec['split'], 'wav')
         os.makedirs(wav_dir, exist_ok=True)
-        force_spk = None
-        if '::' in rec.get('speaker_id', ''):
-            m_name, sid_str = rec['speaker_id'].rsplit('::', 1)
-            force_spk = (m_name, int(sid_str))
-        z, meta, y_clean = synth.synth_utterance(
-            rec['tts_segments'], rec, rec['seed'], style=rec['style'],
-            force_speaker=force_spk, want_clean=True,
-        )
+        split_pool = en_pools.get(rec['split'], [])
+        got = None
+        for att in range(max_attempts):
+            spk_str = rec['speaker_id'] if att < 2 else (split_pool[(rec['seed'] + att) % len(split_pool)] if split_pool else rec['speaker_id'])
+            force_spk = None
+            if '::' in spk_str:
+                m_name, sid_str = spk_str.rsplit('::', 1)
+                force_spk = (m_name, int(sid_str))
+            try:
+                z, meta, y_clean = synth.synth_utterance(
+                    rec['tts_segments'], rec, rec['seed'] + att * 10_000_000, style=rec['style'],
+                    force_speaker=force_spk, want_clean=True,
+                )
+                got = (z, meta, y_clean, spk_str)
+                break
+            except RuntimeError as e:
+                if att + 1 == max_attempts:
+                    print(f"WARN EN {rec['id']} failed after {max_attempts} attempts: {e}", flush=True)
+        if got is None:
+            continue
+        z, meta, y_clean, req_spk = got
         wav_rel = os.path.join(rec['split'], 'wav', f"{rec['id']}.wav").replace('\\', '/')
         sf.write(os.path.join(out_dir, wav_rel), z, 16000, subtype='PCM_16')
         if save_clean:
             clean_dir = os.path.join(out_dir, rec['split'], 'clean')
             os.makedirs(clean_dir, exist_ok=True)
             sf.write(os.path.join(clean_dir, f"{rec['id']}.wav"), y_clean, 16000, subtype='PCM_16')
-        actual_spk = rec['speaker_id'] if force_spk else f"{meta['tts']['voice']}::{meta['tts']['speaker']}"
+        actual_spk = f"{meta['tts'].get('model', meta['tts']['voice'])}::{meta['tts']['speaker']}"
+        if '::' in req_spk and actual_spk != req_spk:
+            raise AssertionError(f"Speaker mismatch for {rec['id']}: requested {req_spk}, got {actual_spk}")
         out_rec = {
             'id': rec['id'],
             'split': rec['split'],
@@ -291,8 +324,14 @@ def synthesize_fr(records, fr_pools, fr_by_spk, out_dir, done_ids, per_max=0.15,
     from tsa import fr_post as FP
     from tsa import fr_quality as Q
     from tsa import radio4 as R4
+    from tsa import tstretch as TS
 
     rc = dict(DEFAULT_FR_RECIPE, **(recipe or {}))
+    fast_mul = float(rc.get('fast', 1.0))
+    p_fast = float(rc.get('p_fast', 0.0)) if fast_mul != 1.0 else 0.0
+    fast_dir = os.path.join(P.VOX_REFS2_FAST_DIR, f'x{fast_mul:.2f}') if p_fast > 0 else None
+    if fast_dir:
+        os.makedirs(fast_dir, exist_ok=True)
     cand_dir = os.path.join(out_dir, '_fr_cand')
     os.makedirs(cand_dir, exist_ok=True)
     pending = [r for r in records if r['id'] not in done_ids]
@@ -323,8 +362,16 @@ def synthesize_fr(records, fr_pools, fr_by_spk, out_dir, done_ids, per_max=0.15,
                 raise FileNotFoundError(
                     f"Missing French prompt WAV '{ref_wav}'. Extract prompts with: python scripts/select_refs.py vox_refs2 <parquet>"
                 )
+            use_fast = bool(fast_dir and rng.random() < p_fast)
+            if use_fast:
+                fp_fast = os.path.join(fast_dir, ref_row['file'])
+                if not os.path.exists(fp_fast):
+                    y_ref, sr_ref = sf.read(ref_wav, dtype='float32')
+                    z_ref = TS.stretch(y_ref, fast_mul, 'atempo', sr_ref)
+                    sf.write(fp_fast, z_ref / (np.abs(z_ref).max() + 1e-9) * 0.5, sr_ref, subtype='PCM_16')
+                ref_wav = fp_fast
             ex = float(rng.uniform(*rc['exag']))
-            cfg = float(rng.uniform(*rc['cfg']))
+            cfg = float(rng.uniform(*(rc['cfg_fast'] if use_fast else rc['cfg'])))
             cid = f"{it['id']}_a{attempt}"
             jobs.append({
                 'id': cid,
@@ -428,9 +475,9 @@ def parse_args(argv=None):
     ap.add_argument('--num-en', type=int, default=100, help='Number of English utterances')
     ap.add_argument('--num-fr', type=int, default=100, help='Number of French utterances')
     ap.add_argument('--styles', default='atco2,uwb,wild', help='Comma-separated radio channel styles (atco2,uwb,wild)')
-    ap.add_argument('--style-weights', default='0.4,0.4,0.2', help='Optional comma-separated weights matching --styles (e.g. 0.4,0.4,0.2)')
+    ap.add_argument('--style-weights', default=None, help='Optional comma-separated weights matching --styles (default 0.4,0.4,0.2 for atco2,uwb,wild)')
     ap.add_argument('--val-ratio', type=float, default=0.1, help='Fraction of speakers/utterances reserved for val')
-    ap.add_argument('--seed', type=int, default=2026, help='Master deterministic seed')
+    ap.add_argument('--seed', type=int, default=2026, help='Master deterministic seed (>= 0)')
     ap.add_argument('--per-max', type=float, default=0.15, help='Strict max French phoneme error rate')
     ap.add_argument('--max-attempts', type=int, default=3, help='Max French TTS attempts per utterance')
     ap.add_argument('--resume', action='store_true', help='Skip IDs already present in train.jsonl / val.jsonl')
@@ -451,6 +498,8 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.seed < 0:
+        raise ValueError(f'--seed must be >= 0, got {args.seed}')
     styles = [s.strip() for s in args.styles.split(',') if s.strip()]
     if not styles:
         raise ValueError('At least one radio channel style must be specified via --styles')
@@ -458,12 +507,15 @@ def main(argv=None):
         if st not in ('atco2', 'uwb', 'wild'):
             raise ValueError(f'Unsupported style: {st}')
     style_weights = None
-    if args.style_weights:
-        parsed_w = [float(x.strip()) for x in args.style_weights.split(',') if x.strip()]
-        if len(parsed_w) == len(styles):
-            if any(w < 0 for w in parsed_w) or sum(parsed_w) <= 0:
-                raise ValueError(f'Invalid --style-weights (must be non-negative with positive sum): {parsed_w}')
-            style_weights = parsed_w
+    if args.style_weights is not None:
+        parsed_w = [float(x.strip()) for x in str(args.style_weights).split(',') if x.strip()]
+        if len(parsed_w) != len(styles):
+            raise ValueError(f'--style-weights length ({len(parsed_w)}) must match --styles length ({len(styles)})')
+        if any(w < 0 for w in parsed_w) or sum(parsed_w) <= 0:
+            raise ValueError(f'Invalid --style-weights (must be non-negative with positive sum): {parsed_w}')
+        style_weights = parsed_w
+    elif styles == ['atco2', 'uwb', 'wild']:
+        style_weights = [0.4, 0.4, 0.2]
 
     os.makedirs(args.out, exist_ok=True)
     plan = build_plan(args.num_en, args.num_fr, styles, style_weights=style_weights, val_ratio=args.val_ratio, seed=args.seed)
@@ -480,6 +532,7 @@ def main(argv=None):
             mp = os.path.join(args.out, f'{sp}.jsonl')
             if os.path.exists(mp):
                 os.remove(mp)
+        shutil.rmtree(os.path.join(args.out, '_fr_cand'), ignore_errors=True)
 
     if args.dry_run:
         written = 0
@@ -502,7 +555,7 @@ def main(argv=None):
     else:
         en_recs = [r for r in records if r['lang'] == 'en']
         fr_recs = [r for r in records if r['lang'] == 'fr']
-        n_en = synthesize_en(en_recs, args.out, done_ids, save_clean=args.save_clean) if en_recs else 0
+        n_en = synthesize_en(en_recs, plan['en_pools'], args.out, done_ids, save_clean=args.save_clean) if en_recs else 0
         n_fr = synthesize_fr(
             fr_recs, plan['fr_pools'], plan['fr_by_spk'], args.out, done_ids,
             per_max=args.per_max, max_attempts=args.max_attempts, save_clean=args.save_clean,

@@ -71,7 +71,12 @@ def iter_dir(tag):
 
 
 def eval_parquet(style):
-    name = 'atco2.parquet' if style == 'atco2' else 'uwb_test.parquet'
+    if style == 'atco2':
+        name = 'atco2.parquet'
+    elif style == 'uwb':
+        name = 'uwb_test.parquet'
+    else:
+        raise ValueError(f"No real held-out eval parquet for style '{style}' (expected 'atco2' or 'uwb')")
     return os.path.join(EVAL_DIR, name)
 
 

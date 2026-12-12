@@ -32,7 +32,8 @@ def shape(x):
 if __name__ == '__main__':
     out = {}
     for name, f in [('atco2', P.eval_parquet('atco2')), ('uwb', P.eval_parquet('uwb'))]:
-        d = pd.read_parquet(f).sample(150, random_state=2)
+        df = pd.read_parquet(f)
+        d = df.sample(min(150, len(df)), random_state=2)
         r = [shape(dec(a['audio'])) for _, a in d.iterrows()]
         r = [x for x in r if x]
         out['real_' + name] = (np.median([x[0] for x in r], 0), np.median([x[1] for x in r], 0))
@@ -44,11 +45,18 @@ if __name__ == '__main__':
         r = []
         for mm, ss in zip(m, rp):
             if mm['style'] == st:
-                x, _ = sf.read(os.path.join(tag_dir, f"{ss['name']}.wav")); s = shape(x)
+                x, sr = sf.read(os.path.join(tag_dir, f"{ss['name']}.wav"), dtype='float64')
+                if x.ndim > 1:
+                    x = x.mean(1)
+                if sr != 16000:
+                    x = resample_poly(x, 16000, sr)
+                s = shape(x)
                 if s: r.append(s)
-        out['syn_' + st] = (np.median([x[0] for x in r], 0), np.median([x[1] for x in r], 0))
+        if r:
+            out['syn_' + st] = (np.median([x[0] for x in r], 0), np.median([x[1] for x in r], 0))
     print('band(Hz)      ' + ' '.join(f'{a // 100:>4}' for a in edges[:-1]))
     for st in ('atco2', 'uwb'):
         for kind, i in (('noise', 0), ('speech', 1)):
             print(f'{st:5} {kind:6} real ' + ' '.join(f'{v:4.0f}' for v in out['real_' + st][i]))
-            print(f'{st:5} {kind:6} syn  ' + ' '.join(f'{v:4.0f}' for v in out['syn_' + st][i]))
+            if 'syn_' + st in out:
+                print(f'{st:5} {kind:6} syn  ' + ' '.join(f'{v:4.0f}' for v in out['syn_' + st][i]))

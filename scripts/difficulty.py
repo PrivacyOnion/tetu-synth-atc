@@ -38,7 +38,10 @@ def listen(x):
 def judge(x, text):
     ref = M.norm_words(text, 'en')
     e, n = M.wer_counts(ref, M.norm_words(listen(x), 'en'))
-    q = dnsmos.run(np.clip(x * 0.5 / (np.abs(x).max() + 1e-9), -1, 1).astype(np.float32), sr=16000)
+    xm = np.clip(x * 0.5 / (np.abs(x).max() + 1e-9), -1, 1).astype(np.float32)
+    if len(xm) < 16000:
+        xm = np.pad(xm, (0, 16000 - len(xm)))
+    q = dnsmos.run(xm, sr=16000)
     return dict(e=int(e), n=int(n), wer=e / max(1, n), sig=float(q['sig_mos']), bak=float(q['bak_mos']), ovrl=float(q['ovrl_mos']))
 
 
@@ -47,24 +50,26 @@ def clean_txt(t):
 
 
 os.makedirs(P.ITER_DIR, exist_ok=True)
-cache = os.path.join(P.ITER_DIR, f'diff_real_{STYLE}.json')
-if os.path.exists(cache):
-    real = P.read_json(cache)
-else:
-    f = P.eval_parquet(STYLE)
-    d = pd.read_parquet(f).sample(300, random_state=5)
-    real = []
-    for _, a in d.iterrows():
-        txt = clean_txt(a['text'])
-        if len(txt.split()) < 3:
-            continue
-        y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float32')
-        if y.ndim > 1:
-            y = y.mean(1)
-        if sr != 16000:
-            y = soxr.resample(y, sr, 16000, quality='VHQ').astype(np.float32)
-        real.append(judge(y, txt))
-    P.write_json(cache, real)
+real = []
+if STYLE in ('atco2', 'uwb'):
+    cache = os.path.join(P.ITER_DIR, f'diff_real_{STYLE}.json')
+    if os.path.exists(cache):
+        real = P.read_json(cache)
+    else:
+        f = P.eval_parquet(STYLE)
+        df = pd.read_parquet(f)
+        d = df.sample(min(300, len(df)), random_state=5)
+        for _, a in d.iterrows():
+            txt = clean_txt(a['text'])
+            if len(txt.split()) < 3:
+                continue
+            y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float32')
+            if y.ndim > 1:
+                y = y.mean(1)
+            if sr != 16000:
+                y = soxr.resample(y, sr, 16000, quality='VHQ').astype(np.float32)
+            real.append(judge(y, txt))
+        P.write_json(cache, real)
 
 if STYLE == 'wild':
     ch = R4.Channel(style='wild')
@@ -101,5 +106,7 @@ def show(rows, name):
 
 
 print(STYLE, json.dumps(OV), 'draws', DRAWS)
-res = dict(real=show(real, 'real'), synth=show(syn, 'synth'))
+res = dict(synth=show(syn, 'synth'))
+if real:
+    res['real'] = show(real, 'real')
 P.write_json(os.path.join(P.ITER_DIR, f'diff_{STYLE}_last.json'), dict(ov=OV, **res))

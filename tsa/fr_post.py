@@ -42,8 +42,10 @@ def trim(y, rng=None):
     """keep 40-60 ms before the first word sound and 60-100 ms after the last one; breaths or exhalations before
     or after the message are cut (Chatterbox copies the speaker's breathing; the radio ALC would lift it)"""
     rng = rng or np.random.default_rng(0)
+    if len(y) < 400:
+        return np.asarray(y, dtype=np.float32)
     band, full, cen = _frames(y)
-    f0, _ = pw.dio(y.astype(np.float64), FS, f0_floor=60, f0_ceil=420, frame_period=10)
+    f0, _ = pw.dio(np.ascontiguousarray(y, dtype=np.float64), FS, f0_floor=60, f0_ceil=420, frame_period=10)
     f0 = np.pad(f0, (0, max(0, len(full) - len(f0))))[:len(full)]
     ok = np.where(_speechlike(full, f0, cen))[0]
     if len(ok) == 0:
@@ -66,8 +68,10 @@ def truncated(y):
 
 
 def gaps(y, min_ms=120):
+    if len(y) < 400:
+        return []
     band, full, cen = _frames(y)
-    f0, _ = pw.dio(y.astype(np.float64), FS, f0_floor=60, f0_ceil=420, frame_period=10)
+    f0, _ = pw.dio(np.ascontiguousarray(y, dtype=np.float64), FS, f0_floor=60, f0_ceil=420, frame_period=10)
     f0 = np.pad(f0, (0, max(0, len(band) - len(f0))))[:len(band)]
     sp = np.percentile(band, 90)
     quiet = band < sp - 38                                                  # silence
@@ -112,8 +116,8 @@ def regap(y, rng, min_ms=120):
 def _atempo_chain(factor):
     """Build valid ffmpeg atempo filter chain (each stage constrained to [0.5, 2.0])."""
     f = float(factor)
-    if f <= 0:
-        raise ValueError(f'atempo factor must be > 0, got {factor}')
+    if not np.isfinite(f) or f <= 0:
+        raise ValueError(f'atempo factor must be finite and > 0, got {factor}')
     parts = []
     while f > 2.0:
         parts.append('atempo=2.000')

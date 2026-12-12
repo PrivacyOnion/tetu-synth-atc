@@ -16,7 +16,12 @@ done = set()
 done_path = os.path.join(OUT, 'done.jsonl')
 if os.path.exists(done_path):
     with open(done_path, encoding='utf-8') as f:
-        done = {json.loads(l)['id'] for l in f if l.strip()}
+        for l in f:
+            if not l.strip():
+                continue
+            row = json.loads(l)
+            if row.get('ok') is True and os.path.exists(os.path.join(OUT, f"{row['id']}.wav")):
+                done.add(row['id'])
 with open(JOBS, encoding='utf-8') as f:
     jobs = [json.loads(l) for l in f if l.strip()]
 jobs = [j for j in jobs if j['id'] not in done]

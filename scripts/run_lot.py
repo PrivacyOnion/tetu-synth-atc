@@ -39,18 +39,20 @@ if os.path.isdir(P.VOX_REFS2_DIR):
         POOL = avail
 FAST = float(RC.get('fast', 1.0))
 P_FAST = float(RC.get('p_fast', 1.0 if FAST != 1.0 else 0.0))
+FAST_DIR = os.path.join(P.VOX_REFS2_FAST_DIR, f'x{FAST:.2f}') if FAST != 1.0 else P.VOX_REFS2_FAST_DIR
 if FAST != 1.0:
-    os.makedirs(P.VOX_REFS2_FAST_DIR, exist_ok=True)
+    os.makedirs(FAST_DIR, exist_ok=True)
     for r in POOL:
-        fp = os.path.join(P.VOX_REFS2_FAST_DIR, r['file'])
-        if not os.path.exists(fp):
-            y, sr = sf.read(os.path.join(P.VOX_REFS2_DIR, r['file']), dtype='float32')
+        fp = os.path.join(FAST_DIR, r['file'])
+        src = os.path.join(P.VOX_REFS2_DIR, r['file'])
+        if not os.path.exists(fp) and os.path.exists(src):
+            y, sr = sf.read(src, dtype='float32')
             z = TS.stretch(y, FAST, 'rb', sr)
             sf.write(fp, z / (np.abs(z).max() + 1e-9) * 0.5, sr, subtype='PCM_16')
 
 
 def ref_path(r, fast):
-    return os.path.join(P.VOX_REFS2_FAST_DIR if fast else P.VOX_REFS2_DIR, r['file'])
+    return os.path.join(FAST_DIR if fast else P.VOX_REFS2_DIR, r['file'])
 
 
 usage = {r['file']: 0 for r in POOL}
@@ -104,7 +106,7 @@ def post(y24, sr, it, k):
     s, _ = A.speech_mask(e, True)
     sp = np.where(s)[0]
     span = (sp[-1] + 1 - sp[0]) * 0.01 if len(sp) > 5 else len(y) / 16000
-    rate0 = SYL[it['id']] / span
+    rate0 = SYL[it['id']] / max(span, 0.1)
     target = float(np.clip(rng.normal(5.3 if it['role'] == 'atco' else 5.1, 0.5), 4.3, 6.3))
     f = float(np.clip(target / rate0, 1.0, 1.3))
     y = FP.tempo(y, f)
@@ -138,7 +140,8 @@ if PHASE == 'repost':
         it['ok'] = False
         for c in it['cands']:
             score(it, c)
-    start = 1 + max(c['k'] for it in items for c in it['cands'])
+    all_ks = [c['k'] for it in items for c in it['cands']]
+    start = (1 + max(all_ks)) if all_ks else 0
     P.write_json(f'{D}/items.json', items, ensure_ascii=False, indent=1)
 for rnd in range(start, start + 3 if PHASE == 'voices' else (start + 2 if PHASE == 'repost' else 0)):
     pend = [it for it in items if not it.get('ok')]
@@ -173,7 +176,11 @@ if PHASE in ('voices', 'repost'):
 chans = {s: R4.Channel(style=s) for s in ('atco2', 'uwb', 'wild')}
 rows, metas = [], []
 for n, it in enumerate(items):
-    c = min(it['cands'], key=rank)
+    valid_cands = [c for c in it['cands'] if os.path.exists(f"{D}/cand/{it['id']}_c{c['k']}_post.wav")]
+    if not valid_cands:
+        print(f"WARN skipping {it['id']}: no valid candidate WAV found", flush=True)
+        continue
+    c = min(valid_cands, key=rank)
     y, _ = sf.read(f"{D}/cand/{it['id']}_c{c['k']}_post.wav", dtype='float32')
     rng = np.random.default_rng([it['seed'], 5])
     # Chatterbox French is ~2-4 dB brighter above 2 kHz than the English voices the channel was calibrated with
@@ -235,21 +242,24 @@ for k, (r_, m_) in enumerate(zip(en_rep['samples'], en_meta)):
     rows.append(r2); metas.append(m2)
     print('@@EN', r_['name'][:50], 'wer_r', r2['wer_radio'], flush=True)
 
-fr = [r for r in rows if r['name'][3:5] == 'fr']
-en = [r for r in rows if r['name'][3:5] == 'en']
+fr = [r for r in rows if '_fr_' in r['name']]
+en = [r for r in rows if '_en_' in r['name']]
 rep = dict(tag=TAG, n=len(rows), recipe=RC,
            samples=[{k: v for k, v in r.items() if k not in ('chan', 'e_clean', 'e_radio', 'n', 'style')} for r in rows])
-rep['wer_clean_fr'] = round(100 * sum(r['e_clean'] for r in fr) / sum(r['n'] for r in fr), 1)
-rep['wer_radio_fr'] = round(100 * sum(r['e_radio'] for r in fr) / sum(r['n'] for r in fr), 1)
-rep['per_clean_fr'] = round(100 * float(np.mean([r['per_clean'] for r in fr])), 1)
-rep['sig_clean_fr'] = round(float(np.median([r['sig_clean'] for r in fr])), 2)
-rep['wer_radio_en'] = round(100 * sum(r['e_radio'] for r in en) / max(1, sum(r['n'] for r in en)), 1)
-rep['attempts_fr'] = round(float(np.mean([r['attempts'] for r in fr])), 2)
+if fr:
+    rep['wer_clean_fr'] = round(100 * sum(r['e_clean'] for r in fr) / max(1, sum(r['n'] for r in fr)), 1)
+    rep['wer_radio_fr'] = round(100 * sum(r['e_radio'] for r in fr) / max(1, sum(r['n'] for r in fr)), 1)
+    rep['per_clean_fr'] = round(100 * float(np.mean([r['per_clean'] for r in fr])), 1)
+    rep['sig_clean_fr'] = round(float(np.median([r['sig_clean'] for r in fr])), 2)
+    rep['attempts_fr'] = round(float(np.mean([r['attempts'] for r in fr])), 2)
+if en:
+    rep['wer_radio_en'] = round(100 * sum(r['e_radio'] for r in en) / max(1, sum(r['n'] for r in en)), 1)
 for st in ('atco2', 'uwb'):
     sel = [r for r in rows if r['style'] == st]
-    rep[f'{st}_sig_radio'] = round(float(np.median([r['sig_radio'] for r in sel])), 2)
-    rep[f'{st}_bak_radio'] = round(float(np.median([r['bak_radio'] for r in sel])), 2)
-    rep[f'{st}_chan'] = M.summarize([r['chan'] for r in sel])
+    if sel:
+        rep[f'{st}_sig_radio'] = round(float(np.median([r['sig_radio'] for r in sel])), 2)
+        rep[f'{st}_bak_radio'] = round(float(np.median([r['bak_radio'] for r in sel])), 2)
+        rep[f'{st}_chan'] = M.summarize([r['chan'] for r in sel])
 P.write_json(f'{D}/report.json', rep, indent=1, ensure_ascii=False, default=float)
 P.write_json(f'{D}/meta.json', metas, indent=1, ensure_ascii=False, default=str)
 print('@@REPORT', json.dumps({k: v for k, v in rep.items() if k not in ('samples',)}, ensure_ascii=False, default=float))

@@ -19,17 +19,23 @@ def ltas(x):
     sp = M.band_db(P, 300, 2600)
     lo, hi = np.percentile(sp, 10), np.percentile(sp, 95)
     loud = sp > lo + 0.75 * (hi - lo)
+    if not loud.any():
+        return None
     ref = np.median(M.band_db(P[loud], 300, 2600))
     return [np.median(M.band_db(P[loud], f, f + 200)) - ref for f in BANDS]
 
 
-f = P.eval_parquet(STYLE)
 real = []
-for _, a in pd.read_parquet(f).sample(150, random_state=5).iterrows():
-    y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float64')
-    if y.ndim > 1:
-        y = y.mean(1)
-    real.append(ltas(soxr.resample(y, sr, 16000, quality='VHQ') if sr != 16000 else y))
+if STYLE in ('atco2', 'uwb'):
+    f = P.eval_parquet(STYLE)
+    df = pd.read_parquet(f)
+    for _, a in df.sample(min(150, len(df)), random_state=5).iterrows():
+        y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float64')
+        if y.ndim > 1:
+            y = y.mean(1)
+        v = ltas(soxr.resample(y, sr, 16000, quality='VHQ') if sr != 16000 else y)
+        if v is not None:
+            real.append(v)
 if STYLE == 'wild':
     ch = R4.Channel(style='wild')
 else:
@@ -45,11 +51,17 @@ syn = []
 for k, m in enumerate(bank):
     y, _ = sf.read(os.path.join(enbank, 'clean', f"{m['name']}.wav"), dtype='float32')
     z, _ = ch(y, np.random.default_rng([k, 0, 4242]), role=m['role'])
-    syn.append(ltas(z.astype(np.float64)))
-r, s = np.median(real, 0), np.median(syn, 0)
+    v = ltas(z.astype(np.float64))
+    if v is not None:
+        syn.append(v)
+s = np.nanmedian(syn, 0)
 print(STYLE, json.dumps(OV))
 print('Hz     ' + ' '.join(f'{b:5d}' for b in BANDS))
-print('real   ' + ' '.join(f'{v:5.1f}' for v in r))
-print('synth  ' + ' '.join(f'{v:5.1f}' for v in s))
-print('r - s  ' + ' '.join(f'{a - b:5.1f}' for a, b in zip(r, s)))
-print('mean |r-s| 300-3700:', round(float(np.mean(np.abs((r - s)[1:]))), 2))
+if real:
+    r = np.nanmedian(real, 0)
+    print('real   ' + ' '.join(f'{v:5.1f}' for v in r))
+    print('synth  ' + ' '.join(f'{v:5.1f}' for v in s))
+    print('r - s  ' + ' '.join(f'{a - b:5.1f}' for a, b in zip(r, s)))
+    print('mean |r-s| 300-3700:', round(float(np.mean(np.abs((r - s)[1:]))), 2))
+else:
+    print('synth  ' + ' '.join(f'{v:5.1f}' for v in s))

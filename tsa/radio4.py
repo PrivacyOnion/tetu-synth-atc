@@ -49,6 +49,8 @@ def _peak(x, f0, gain_db, q):
 
 
 def _colored(n, rng, slope_db_oct, f_ref=500.0):
+    if n < 2:
+        return np.zeros(max(0, n), dtype=np.float64)
     X = np.fft.rfft(rng.standard_normal(n))
     f = np.fft.rfftfreq(n, 1 / FS)
     f[0] = f[1]
@@ -252,6 +254,8 @@ class Channel:
         if bad:
             info['bad'] = True
         x = np.asarray(speech, dtype=np.float64)
+        if x.size == 0:
+            raise ValueError('speech must be non-empty')
         x = x / (np.sqrt(np.mean(x ** 2)) + 1e-9) * 0.1                      # speech at -20 dBFS RMS
         n_sp = len(x)
         # ---------------- timeline
@@ -422,7 +426,10 @@ class Channel:
             gate[on1 + tail:] = 0
             if rng.random() < P['mute_pre']:
                 gate[:max(0, on0 + int(rng.uniform(0.005, 0.03) * FS))] = 0
-            gate = np.convolve(gate, np.hanning(48) / np.hanning(48).sum(), mode='same')
+            k_sq = min(48, N)
+            if k_sq >= 3:
+                w_sq = np.hanning(k_sq)
+                gate = np.convolve(gate, w_sq / (w_sq.sum() + 1e-12), mode='same')[:N]
             y = y * gate
             info['squelch'] = True
         # ---------------- recorder

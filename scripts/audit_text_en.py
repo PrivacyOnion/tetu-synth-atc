@@ -14,7 +14,7 @@ args = [a for a in sys.argv[1:] if not a.startswith('-')]
 STRICT = '--strict' in sys.argv[1:]
 N = int(args[0]) if args else 3000
 
-allowed = re.compile(r"^[a-zàâäçéèêëîïôöùûüÿœæ' ]+$")
+allowed = re.compile(r"^[a-z' ]+$")
 flags = collections.Counter()
 ex = collections.defaultdict(list)
 
@@ -55,6 +55,12 @@ while len(samples) < N:
         flag('dangling level/passing', txt)
     if 'free speed speed' in txt or 'runway vacated runway' in txt:
         flag('contradictory or duplicate phrase', txt)
+    if 'decimal' in txt and re.search(r'decimal[\w ]*(double|triple)', txt):
+        flag('double/triple inside VHF frequency', txt)
+    if 'taxi to holding point' in txt and ('descend' in txt or 'climb' in txt or 'direct ' in txt):
+        flag('airborne clearance appended to taxi', txt)
+    if re.search(r'.+\b(station calling say again callsign|two stations transmitting say again)\b', txt):
+        flag('callsign prefixed on unknown-station blocked call', txt)
     if re.search(r'\b(flight level [\w ]+) correction \1\b', txt):
         flag('identical self-correction', txt)
     if meta['role'] == 'atco' and ('pan pan pan pan requesting' in txt or 'minimum fuel requesting' in txt):

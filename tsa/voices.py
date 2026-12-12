@@ -153,15 +153,15 @@ ACCENTS_EN = {
            ('uh', .8, ['a']), ('schwa_full', .7, ['a', 'e', 'o']), ('r_trill', 1), ('epenthesis', .25, 'ə'), ('flap_t', 1),
            ('ng_ng', .5)],
     'es': [('v_b', .7), ('z_s', .9), ('sh_ch', .3), ('h_x', .8), ('tenselax', .9), ('ae', .8, ['a', 'e']), ('uh', .8, ['a']),
-           ('schwa_full', .7, ['a', 'e']), ('r_tap', 1), ('s_e', .5), ('flap_t', .6), ('th', .6, {'θ': ['t', 's'], 'ð': ['d']})],
+           ('schwa_full', .7, ['a', 'e']), ('flap_t', .6), ('r_tap', 1), ('s_e', .5), ('th', .6, {'θ': ['t', 's'], 'ð': ['d']})],
     'pt': [('th', .9, {'θ': ['t', 'f'], 'ð': ['d']}), ('h_x', .7), ('tenselax', .8), ('ae', .8, ['ɛ']), ('r_uvular', .6),
            ('epenthesis', .35, 'i'), ('flap_t', 1)],
     'ro': [('th', .9, {'θ': ['t', 's'], 'ð': ['d', 'z']}), ('w_v', .3), ('ae', .8, ['ɛ', 'e']), ('r_trill', 1),
            ('tenselax', .7), ('flap_t', 1)],
     'hu': [('w_v', .7), ('th', .9, {'θ': ['t', 's', 'f'], 'ð': ['d', 'z']}), ('stress_first', .8), ('r_trill', 1),
            ('ae', .8, ['ɛ']), ('flap_t', 1), ('uh', .6, ['a'])],
-    'tr': [('w_v', .7), ('th', .9, {'θ': ['t'], 'ð': ['d']}), ('devoice', .6), ('ae', .8, ['ɛ']), ('r_tap', 1),
-           ('tenselax', .6), ('flap_t', 1)],
+    'tr': [('w_v', .7), ('th', .9, {'θ': ['t'], 'ð': ['d']}), ('devoice', .6), ('ae', .8, ['ɛ']), ('flap_t', 1),
+           ('r_tap', 1), ('tenselax', .6)],
     'ar': [('p_b', .6), ('v_f', .5), ('r_trill', 1), ('tenselax', .7), ('ae', .6, ['a', 'ɛ']), ('ng_ng', .6), ('ch_sh', .4),
            ('flap_t', 1)],
     'sv': [('z_s', .8), ('j_dj', .6), ('zh_sh', .8), ('w_v', .4), ('th', .5, {'θ': ['t', 'f'], 'ð': ['d']}), ('flap_t', 1)],
@@ -169,11 +169,11 @@ ACCENTS_EN = {
     'fi': [('z_s', .9), ('b_p', .6), ('g_k', .6), ('sh_s', .6), ('th', .9, {'θ': ['t', 's'], 'ð': ['d']}), ('w_v', .7),
            ('stress_first', .9), ('r_trill', 1), ('flap_t', 1)],
     'el': [('tenselax', .9), ('ae', .8, ['ɛ', 'a']), ('uh', .8, ['a']), ('sh_s', .7), ('ch_ts', .7), ('h_x', .8),
-           ('r_tap', 1), ('flap_t', 1)],
+           ('flap_t', 1), ('r_tap', 1)],
     'vi': [('final_drop', .4), ('sh_s', .7), ('th', .9, {'θ': ['t'], 'ð': ['z', 'd']}), ('zh_z', .8), ('r_z', .4),
            ('tenselax', .7), ('flap_t', 1)],
-    'hi': [('retroflex', .7), ('th', .9, {'θ': ['t', 't'], 'ð': ['d']}), ('w_v', .8), ('r_tap', 1), ('ae', .7, ['ɛ']),
-           ('uh', .7, ['ə']), ('z_j', .2), ('flap_t', 1)],
+    'hi': [('retroflex', .7), ('th', .9, {'θ': ['t', 't'], 'ð': ['d']}), ('w_v', .8), ('flap_t', 1), ('r_tap', 1), ('ae', .7, ['ɛ']),
+           ('uh', .7, ['ə']), ('z_j', .2)],
 }
 
 
@@ -220,7 +220,8 @@ def apply_rules(ipa, rules, s, rng):
         elif name == 'ch_sh':
             ipa = re.sub(r'tʃ', lambda m: 'ʃ' if P(p) else 'tʃ', ipa)
         elif name == 'ch_ts':
-            ipa = re.sub(r'tʃ', lambda m: 'ts' if P(p) else 'tʃ', ipa).replace('dʒ', 'dz') if s > .5 else ipa
+            ipa = re.sub(r'tʃ', lambda m: 'ts' if P(p) else 'tʃ', ipa)
+            ipa = re.sub(r'dʒ', lambda m: 'dz' if P(p) else 'dʒ', ipa)
         elif name == 'j_dj':
             ipa = re.sub(r'dʒ', lambda m: 'j' if P(p) else 'dʒ', ipa)
         elif name == 'dj_tj':
@@ -228,12 +229,14 @@ def apply_rules(ipa, rules, s, rng):
         elif name == 'devoice':
             ipa = re.sub(r'([bdɡvzʒð])(?=$|[\s,.!?])', lambda m: VOICED2VL[m.group(1)] if P(p) else m.group(1), ipa)
         elif name == 'r_trill':
-            ipa = ipa.replace('ɚ', 'ər' if rng.random() < .5 else 'ɛr').replace('ɜː', 'ɛr').replace('ɹ', 'r')
+            if P(p):
+                ipa = ipa.replace('ɚ', 'ər' if rng.random() < .5 else 'ɛr').replace('ɜː', 'ɛr').replace('ɹ', 'r')
         elif name == 'r_uvular':
             if P(p):
                 ipa = ipa.replace('ɚ', 'œʁ' if rng.random() < .5 else 'ɛʁ').replace('ɜː', 'œʁ').replace('ɹ', 'ʁ')
         elif name == 'r_tap':
-            ipa = ipa.replace('ɚ', 'eɾ' if rng.random() < .5 else 'aɾ').replace('ɜː', 'eɾ').replace('ɹ', 'ɾ')
+            if P(p):
+                ipa = ipa.replace('ɚ', 'eɾ' if rng.random() < .5 else 'aɾ').replace('ɜː', 'eɾ').replace('ɹ', 'ɾ')
         elif name == 'r_z':
             ipa = re.sub(r'ɹ', lambda m: 'z' if P(p) else 'ɹ', ipa)
         elif name == 'tenselax':
@@ -285,9 +288,11 @@ def apply_fr_rules(ipa, rules, s, rng):
     for rule in rules:
         name, p = rule[0], rule[1]
         if name == 'fr_r_en':
-            ipa = ipa.replace('ʁ', 'ɹ')
+            if rng.random() < p * s:
+                ipa = ipa.replace('ʁ', 'ɹ')
         elif name == 'fr_r_trill':
-            ipa = ipa.replace('ʁ', 'r')
+            if rng.random() < p * s:
+                ipa = ipa.replace('ʁ', 'r')
         elif name == 'fr_y':
             ipa = re.sub(r'y', lambda m: 'u' if rng.random() < p * s else 'y', ipa)
         elif name == 'fr_stress_en':
@@ -432,6 +437,11 @@ def segments_to_ipa(voice, segments, accent_l1, strength, rng):
         seg_l1 = l1_of(lang)
         if seg_l1 == voice.l1:
             ipa = phonemize(text, voice.espeak)
+            if accent_l1:
+                if seg_l1 == 'en' and accent_l1 in ACCENTS_EN:
+                    ipa = apply_rules(ipa, ACCENTS_EN[accent_l1], strength, rng)
+                elif seg_l1 == 'fr' and accent_l1 in ACCENTS_FR:
+                    ipa = apply_fr_rules(ipa, ACCENTS_FR[accent_l1], strength, rng)
         else:
             ipa = phonemize(text, SEG_ESPEAK.get(lang, lang))
             if seg_l1 == 'en' and accent_l1 in ACCENTS_EN:

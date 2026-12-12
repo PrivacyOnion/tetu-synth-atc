@@ -19,7 +19,10 @@ SENT = {'en': [('en', 'lufthansa four two seven charlie, climb flight level two 
 REF = {k: v[0][1].replace(',', '').replace('.', '') for k, v in SENT.items()}
 
 pool = G.Voices4(P.MODELS_DIR)
-models = [k for k, _ in pool.native_en] + ['vits-piper-en_US-l2arctic-medium'] + [k for k, _ in pool.fr]
+models = [k for k, _ in pool.native_en]
+if 'vits-piper-en_US-l2arctic-medium' in pool.v:
+    models.append('vits-piper-en_US-l2arctic-medium')
+models += [k for k, _ in pool.fr]
 res = P.read_json(OUT) if os.path.exists(OUT) else {}
 
 from transformers import Wav2Vec2Processor, AutoModelForCTC
@@ -30,7 +33,7 @@ FR_NUM = {'0': 'zéro', '1': 'un', '2': 'deux', '3': 'trois', '4': 'quatre', '5'
 
 
 def norm(s, lang):
-    s = s.lower().replace("'", ' ').replace('-', ' ')
+    s = s.lower().replace("'", ' ').replace('-', ' ').replace('œ', 'oe').replace('æ', 'ae')
     if lang == 'fr':
         s = re.sub(r'\d', lambda m: ' ' + FR_NUM[m.group(0)] + ' ', s)
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
@@ -57,7 +60,7 @@ for k in models:
     done = res.setdefault(k, {})
     sids = list(range(vo.n_spk))
     if len(sids) > 200:   # big LibriTTS-R model: a fixed random subset is plenty
-        sids = sorted(random.Random(7).sample(sids, 300))
+        sids = sorted(random.Random(7).sample(sids, min(300, len(sids))))
     for sid in sids:
         if str(sid) in done:
             continue
@@ -70,7 +73,10 @@ for k in models:
         proc, mod = asr[lang]
         with torch.no_grad():
             hyp = proc.batch_decode(mod(proc(x, sampling_rate=16000, return_tensors='pt').input_values).logits.argmax(-1))[0]
-        q = dnsmos.run(np.clip(x * 0.5, -1, 1), sr=16000)
+        xm = np.clip(x * 0.5, -1, 1)
+        if len(xm) < 16000:
+            xm = np.pad(xm, (0, 16000 - len(xm)))
+        q = dnsmos.run(xm, sr=16000)
         done[str(sid)] = dict(wer=round(wer(norm(REF[lang], lang), norm(hyp, lang)), 3), spp=round(len(y) / vo.sr / max(nph, 1), 4),
                               sig=round(float(q['sig_mos']), 2), ovrl=round(float(q['ovrl_mos']), 2), hyp=hyp)
         if len(done) % 25 == 0:

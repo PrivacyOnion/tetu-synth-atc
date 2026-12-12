@@ -19,7 +19,7 @@ FR_NUM = {'0': 'zéro', '1': 'un', '2': 'deux', '3': 'trois', '4': 'quatre', '5'
 
 
 def norm(s, lang):
-    s = s.lower().replace("'", ' ').replace('-', ' ')
+    s = s.lower().replace("'", ' ').replace('-', ' ').replace('œ', 'oe').replace('æ', 'ae')
     if lang == 'fr':
         s = re.sub(r'\d', lambda m: ' ' + FR_NUM[m.group(0)] + ' ', s)
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()

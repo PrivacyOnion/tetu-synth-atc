@@ -40,6 +40,10 @@ for s in S:
         flag('grammatical error (un heures)', s)
     if re.search(r'\b(niveau [\w ]+|cap [\w ]+) correction \1\b', t):
         flag('identical self-correction', s)
+    if re.search(r'pour (london|geneva|frankfurt|algiers|basel|warsaw|vienna|moscow|athens|lisbon)\b', t):
+        flag('untranslated English city name in FR transcript', s)
+    if re.search(r'.+\b(station appelante répétez|deux stations en même temps)\b', t):
+        flag('callsign prefixed on unknown-station blocked call', s)
     if re.search(r'contactez [\w ]*prévol', t):
         flag('handover to delivery', s)
     m = re.search(r'\b(sol|le sol) (cent( \w+){1,4})', t)

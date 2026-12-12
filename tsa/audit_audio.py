@@ -14,7 +14,7 @@ from phonemizer.backend.espeak.wrapper import EspeakWrapper
 EspeakWrapper.set_library(espeakng_loader.get_library_path())
 from phonemizer.backend import EspeakBackend
 
-VOW = set('aeiouyɑɐɒæɔəɘɚɛɜɞɤɨɪʉʊʌʏøœɶɯɵ')
+VOW = set('aeiouyɑɐɒæɔəɘɚɛɜɞɤɨɪʉʊʌʏøœɶɯɵᵻ')
 _BE = {}
 
 
@@ -46,6 +46,8 @@ def load(x, sr=None):
         y, sr = sf.read(x, dtype='float32')
     else:
         y = np.asarray(x, np.float32)
+        if sr is None:
+            sr = 16000
     if y.ndim > 1:
         y = y.mean(1)
     if sr != 16000:

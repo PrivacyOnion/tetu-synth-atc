@@ -31,7 +31,7 @@ flowchart LR
    - Grounded in **47 real European & Francophone airports** (27 French-capable across France, Switzerland, Belgium, Luxembourg + 20 European/UK hubs) with authentic runways, **513 unique real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`).
    - **76 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
-   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 79 French pronunciation respellings (`TTS_RESPELL`).
+   - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 82 French pronunciation respellings (`TTS_RESPELL`).
    - Automated domain audits (`scripts/audit_text_fr.py`, `scripts/audit_text_en.py`) validating invariants across thousands of generated EN/FR utterances (`--strict` CI exit code).
 
 2. **Phonological Transfer & Multi-Accent Speech (`tsa/voices.py`, `tsa/gen4.py`)**
@@ -153,12 +153,12 @@ tetu-synth-atc/
 │   └── ci_workflow.yml       # Ready-to-enable GitHub Actions CI workflow
 ├── data/                     # Lightweight metadata & spectral references
 │   ├── model_list.txt        # 56 Piper ONNX voice models (sherpa-onnx catalog)
-│   ├── speakers.json         # Screened speaker catalog (412 EN + 129 FR)
+│   ├── speakers.json         # Screened speaker catalog (412 EN + 65 passing FR / 129 total)
 │   ├── vox_refs2.csv         # Screened VoxPopuli FR prompts (315 -> 163 pool, 51F / 112M)
 │   └── ref/                  # Compressed reference LTAS statistics
 ├── tests/
-│   ├── test_smoke.py         # Fast offline smoke tests (grammar, invariants, radio4)
-│   └── test_unit.py          # Comprehensive offline pytest suite (29 tests)
+│   ├── test_smoke.py         # Fast offline smoke tests (4 tests: syntax, paths, grammar, radio4)
+│   └── test_unit.py          # Comprehensive offline unit tests (25 unit tests; 29 total with smoke)
 ├── AGENT.md                  # Engineering conventions & known limits
 ├── pyproject.toml            # Package metadata & optional dependency extras
 ├── requirements.txt          # Python dependencies

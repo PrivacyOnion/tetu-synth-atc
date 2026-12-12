@@ -89,7 +89,8 @@ def apply_en_rules(ipa, rules, s, rng):
     rules = _en_rules_for_english_voice(rules)
     for r in rules:
         if r[0] == 'r_full':
-            ipa = ipa.replace('ɚ', 'ɛɹ' if rng.random() < .5 else 'əɹ').replace('ɜː', 'ɛɹ')
+            if rng.random() < r[1] * s:
+                ipa = ipa.replace('ɚ', 'ɛɹ' if rng.random() < .5 else 'əɹ').replace('ɜː', 'ɛɹ')
         elif r[0] == 'r_drop':
             if rng.random() < r[1] * s:
                 ipa = ipa.replace('ɚ', 'ə').replace('ɜː', 'ɛː')
@@ -192,9 +193,13 @@ class Synth4:
         self.style_p = style_p
 
     def tts(self, segments, lang, accent, rng, meta, force_speaker=None):
-        if force_speaker is not None and force_speaker[0] in self.voices.v:
+        if force_speaker is not None:
             model_name, sid = force_speaker[0], int(force_speaker[1])
+            if model_name not in self.voices.v:
+                raise KeyError(f'Forced speaker model not loaded in models_dir: {model_name}')
             vo = self.voices.v[model_name]
+            if not (0 <= sid < vo.n_spk):
+                raise ValueError(f'Forced speaker id {sid} out of range for {model_name} (n_spk={vo.n_spk})')
             if lang == 'en' and 'l2arctic' not in model_name and accent not in ('native', 'en') and accent in V.ACCENTS_EN:
                 acc_l1 = accent
                 strength = float(np.clip(rng.betavariate(2.0, 2.6), 0.15, 0.7))
@@ -239,7 +244,7 @@ class Synth4:
             raise RuntimeError(f'duration off: {dur:.2f}s vs {expect:.2f}s expected')
         r = rng.uniform(0.97, 1.03)                                          # +-0.5 semitone timbre jitter
         y = soxr.resample(y, vo.sr * r, FS).astype(np.float32)
-        info = dict(voice=vo.name.replace('vits-piper-', ''), speaker=int(sid),
+        info = dict(model=vo.name, voice=vo.name.replace('vits-piper-', ''), speaker=int(sid),
                     speaker_name=(vo.spk_names[sid][0] if vo.spk_names and sid < len(vo.spk_names) else ''),
                     accent=accent, accent_rules=acc_l1 or '', accent_strength=round(strength, 2), voice_label=label,
                     length_scale=round(ls, 3), noise_scale=round(ns, 3), noise_w=round(nw, 3), resample=round(r, 3),

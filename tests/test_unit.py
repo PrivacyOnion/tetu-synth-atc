@@ -240,7 +240,7 @@ def test_fr_and_en_phraseology_hardened_invariants():
     import re
     from tsa import atc_text as T, fr_gen as F
 
-    assert len(F.TTS_RESPELL) >= 79
+    assert len(F.TTS_RESPELL) >= 82
     for seed in range(1500):
         s = F.sample(seed)
         t = s['text']
@@ -248,11 +248,18 @@ def test_fr_and_en_phraseology_hardened_invariants():
         if s['cs_kind'] in ('ga', 'heli') and s['kind'] in ('speed', 'descend'):
             assert not re.search(r'(deux|trois) cent[s]?(?: (?!degrés)\w+){0,4} nœuds', t)
         assert not re.search(r'\b(niveau [\w ]+|cap [\w ]+) correction \1\b', t)
+        assert not re.search(r'pour (london|geneva|frankfurt|algiers|basel|warsaw|vienna|moscow)\b', t)
+        assert not re.search(r'.+\b(station appelante répétez|deux stations en même temps)\b', t)
 
     for seed in range(1500):
         txt, _, meta = T.sample(T.Gen(f'inv-{seed}'))
         assert not txt.endswith('vacate via')
         assert not re.search(r'\b(flight level [\w ]+) correction \1\b', txt)
+        if meta['lang'] == 'en':
+            assert txt.isascii(), f'Non-ASCII EN transcript: {txt}'
+            assert not ('decimal' in txt and re.search(r'decimal[\w ]*(double|triple)', txt))
+            assert not ('taxi to holding point' in txt and ('descend' in txt or 'climb' in txt or 'direct ' in txt))
+            assert not re.search(r'.+\b(station calling say again callsign|two stations transmitting say again)\b', txt)
         if meta['role'] == 'atco':
             assert 'pan pan pan pan requesting' not in txt
             assert 'minimum fuel requesting' not in txt
@@ -262,15 +269,42 @@ def test_fr_and_en_phraseology_hardened_invariants():
 
 
 def test_tstretch_invalid_factor_and_generate_dataset_validation(tmp_path):
-    from tsa import tstretch as TS
+    from tsa import metrics4 as M, paths as P, radio4 as R4, tstretch as TS
     sys.path.insert(0, os.path.join(ROOT, 'scripts'))
     import generate_dataset as GD
 
+    for bad_f in (0, -1.2, float('inf'), float('nan')):
+        with pytest.raises(ValueError):
+            TS._atempo_chain(bad_f)
     with pytest.raises(ValueError):
-        TS._atempo_chain(0)
+        TS.stretch(np.zeros(1600, dtype=np.float32), 1.2, engine='unknown')
+
+    # Ligature preservation in French WER normalization
+    assert M.norm_words('deux cent nœuds', 'fr') == M.norm_words('deux cent noeuds', 'fr')
+
+    # eval_parquet rejects non-corpus styles like 'wild'
     with pytest.raises(ValueError):
-        TS._atempo_chain(-1.2)
+        P.eval_parquet('wild')
+
+    # radio4 empty input raises ValueError; tiny 10-sample input works safely even with squelch
+    with pytest.raises(ValueError):
+        R4.Channel('atco2')(np.zeros(0, dtype=np.float32), np.random.default_rng(0))
+    z_tiny, _ = R4.Channel('uwb')(np.ones(10, dtype=np.float32) * 0.1, np.random.default_rng(1))
+    assert z_tiny.dtype == np.float32 and np.isfinite(z_tiny).all()
+
     with pytest.raises(ValueError):
         GD.main(['--out', str(tmp_path / 'bad1'), '--styles', '', '--dry-run'])
     with pytest.raises(ValueError):
         GD.main(['--out', str(tmp_path / 'bad2'), '--styles', 'atco2,uwb', '--style-weights', '0,0', '--dry-run'])
+    with pytest.raises(ValueError):
+        GD.main(['--out', str(tmp_path / 'bad3'), '--styles', 'atco2,uwb', '--style-weights', '0.5,0.3,0.2', '--dry-run'])
+    with pytest.raises(ValueError):
+        GD.main(['--out', str(tmp_path / 'bad4'), '--seed', '-1', '--dry-run'])
+
+    # Non-resume rerun must purge stale _fr_cand directory
+    ds_dir = tmp_path / 'clean_cand'
+    stale = ds_dir / '_fr_cand' / 'stale.wav'
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(b'old')
+    GD.main(['--out', str(ds_dir), '--num-en', '4', '--num-fr', '4', '--dry-run'])
+    assert not stale.exists()

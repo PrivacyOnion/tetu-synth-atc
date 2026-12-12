@@ -19,7 +19,10 @@ mid = [i for i, (a, b) in enumerate(zip(edges[:-1], edges[1:])) if 300 <= a and 
 
 def stats(x):
     sh = shape(x)
-    q = dnsmos.run(np.clip(x, -1, 1).astype(np.float32), sr=16000)
+    xm = np.clip(x, -1, 1).astype(np.float32)
+    if len(xm) < 16000:
+        xm = np.pad(xm, (0, 16000 - len(xm)))
+    q = dnsmos.run(xm, sr=16000)
     out = dict(sig=float(q['sig_mos']), bak=float(q['bak_mos']), ovrl=float(q['ovrl_mos']))
     if sh:
         nm = float(np.mean([sh[0][i] for i in mid]))
@@ -28,36 +31,45 @@ def stats(x):
 
 
 os.makedirs(P.ITER_DIR, exist_ok=True)
-cache = os.path.join(P.ITER_DIR, f'real_chan_{STYLE}.json')
-if os.path.exists(cache):
-    real = P.read_json(cache)
-else:
-    f = P.eval_parquet(STYLE)
-    d = pd.read_parquet(f).sample(200, random_state=2)
-    real = []
-    for _, a in d.iterrows():
-        y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float64')
-        if y.ndim > 1:
-            y = y.mean(1)
-        if sr != 16000:
-            y = soxr.resample(y, sr, 16000, quality='VHQ')
-        if len(y) < 8000:
-            continue
-        real.append(stats(y))
-    P.write_json(cache, real)
+real = []
+if STYLE in ('atco2', 'uwb'):
+    cache = os.path.join(P.ITER_DIR, f'real_chan_{STYLE}.json')
+    if os.path.exists(cache):
+        real = P.read_json(cache)
+    else:
+        f = P.eval_parquet(STYLE)
+        df = pd.read_parquet(f)
+        d = df.sample(min(200, len(df)), random_state=2)
+        for _, a in d.iterrows():
+            y, sr = sf.read(io.BytesIO(a['audio']['bytes']), dtype='float64')
+            if y.ndim > 1:
+                y = y.mean(1)
+            if sr != 16000:
+                y = soxr.resample(y, sr, 16000, quality='VHQ')
+            if len(y) < 8000:
+                continue
+            real.append(stats(y))
+        P.write_json(cache, real)
 
-cfg = dict(R4.STYLES[STYLE])
-cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items()})
-R4.STYLES['_tune'] = cfg
-for k, v in OVA.items():
-    R4.AIRCRAFT[k]['snr'] = tuple(v)
-ch = R4.Channel(style='_tune')
-ch.style = STYLE
+if STYLE == 'wild':
+    ch = R4.Channel(style='wild')
+else:
+    cfg = dict(R4.STYLES[STYLE])
+    cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in OV.items()})
+    R4.STYLES['_tune'] = cfg
+    for k, v in OVA.items():
+        R4.AIRCRAFT[k]['snr'] = tuple(v)
+    ch = R4.Channel(style='_tune')
+    ch.style = STYLE
 clean = sorted(glob.glob(os.path.join(P.iter_dir('v4.8'), 'clean', '*.wav')) + glob.glob(os.path.join(P.iter_dir('v5.0'), 'clean', '*fr*.wav')))
+if not clean:
+    clean = sorted(glob.glob(os.path.join(P.iter_dir('enbank'), 'clean', '*.wav')))
+if not clean:
+    raise FileNotFoundError(f'No clean reference WAVs found in {P.ITER_DIR} (expected v4.8/clean or enbank/clean)')
 syn = []
 for k, fp in enumerate(clean):
     y, _ = sf.read(fp, dtype='float32')
-    role = 'pilot' if '_pilote_' in os.path.basename(fp) else 'atco'
+    role = 'pilot' if '_pilot' in os.path.basename(fp) else 'atco'
     for s in range(2):
         z, _ = ch(y, np.random.default_rng([k, s, 77]), role=role)
         syn.append(stats(z.astype(np.float64)))
@@ -65,6 +77,8 @@ for k, fp in enumerate(clean):
 
 def pr(rows, key):
     v = [r[key] for r in rows if key in r]
+    if not v:
+        return '   n/a    n/a    n/a'
     return ' '.join(f'{np.percentile(v, q):6.2f}' for q in (10, 50, 90))
 
 

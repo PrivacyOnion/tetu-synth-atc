@@ -12,6 +12,10 @@ import radio4 as R4
 from noise_shape import shape, edges, dec
 
 clean = sorted(glob.glob(os.path.join(P.iter_dir('v4.8'), 'clean', '*.wav')) + glob.glob(os.path.join(P.iter_dir('v5.0'), 'clean', '*fr*.wav')))
+if not clean:
+    clean = sorted(glob.glob(os.path.join(P.iter_dir('enbank'), 'clean', '*.wav')))
+if not clean:
+    raise FileNotFoundError(f'No clean reference WAVs found in {P.ITER_DIR} (expected v4.8/clean or enbank/clean)')
 real = {}
 for name, f in [('atco2', P.eval_parquet('atco2')), ('uwb', P.eval_parquet('uwb'))]:
     d = pd.read_parquet(f).sample(200, random_state=2)
@@ -25,7 +29,7 @@ def synth(style):
     out = []
     for k, f in enumerate(clean):
         y, _ = sf.read(f, dtype='float32')
-        role = 'pilot' if '_pilote_' in f else 'atco'
+        role = 'pilot' if '_pilot' in os.path.basename(f) else 'atco'
         for s in range(2):
             z, _ = ch(y, np.random.default_rng([k, s, 77]), role=role)
             sh = shape(z.astype(np.float64))

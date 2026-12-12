@@ -38,10 +38,15 @@ def _safe_extract_tar(tar_path, dest_dir):
     dest_abs = os.path.abspath(dest_dir)
     with tarfile.open(tar_path, 'r:bz2') as tf:
         for member in tf.getmembers():
+            if member.issym() or member.islnk():
+                raise ValueError(f'Unsafe tar link member: {member.name}')
             target = os.path.abspath(os.path.join(dest_abs, member.name))
             if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
                 raise ValueError(f'Unsafe tar member path: {member.name}')
-        tf.extractall(dest_abs)
+        try:
+            tf.extractall(dest_abs, filter='data')
+        except TypeError:
+            tf.extractall(dest_abs)
 
 
 def dl(m):
@@ -78,5 +83,9 @@ if __name__ == '__main__':
     for fn in ('fr_FR-mls-medium.onnx', 'fr_FR-mls-medium.onnx.json'):
         dst = os.path.join(d, fn)
         if not os.path.exists(dst):
-            _download_file(HF + fn, dst, retries=3, timeout=300)
+            tmp_dst = dst + '.tmp'
+            if _download_file(HF + fn, tmp_dst, retries=3, timeout=300):
+                os.replace(tmp_dst, dst)
+            elif os.path.exists(tmp_dst):
+                os.remove(tmp_dst)
     print('fr_FR-mls-medium:', 'ok' if os.path.exists(os.path.join(d, 'fr_FR-mls-medium.onnx')) else 'FAILED')
