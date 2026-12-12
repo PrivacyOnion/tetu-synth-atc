@@ -214,26 +214,37 @@ def test_vox_refs2_catalog_and_merge():
     with open(P.VOX_REFS2_CSV, encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     spks = [r['spk'] for r in rows]
-    assert len(spks) == len(set(spks)) >= 300
+    assert len(spks) == len(set(spks)) >= 320
     pool = [
         r for r in rows
         if float(r['f0_sd']) <= 3.2 and float(r['art_rate']) >= 5.0 and float(r['sig']) >= 3.3
         and float(r['bak']) >= 3.5 and float(r['pause_frac']) <= 0.22
     ]
-    assert len(pool) >= 160
-    assert sum(r['gender'] == 'female' for r in pool) >= 40
-    assert sum(r['gender'] == 'male' for r in pool) >= 100
+    assert len(pool) >= 225
+    assert sum(r['gender'] == 'female' for r in pool) >= 70
+    assert sum(r['gender'] == 'male' for r in pool) >= 150
 
 
 def test_select_refs_merge_catalogs():
     sys.path.insert(0, os.path.join(ROOT, 'scripts'))
     import select_refs as SR
 
-    a = [{'spk': '1', 'score': '2.5', 'file': 'a.wav'}, {'spk': '2', 'score': '1.0', 'file': 'b.wav'}]
-    b = [{'spk': '2', 'score': '4.0', 'file': 'b_better.wav'}, {'spk': '3', 'score': '3.0', 'file': 'c.wav'}]
+    ok_metrics = {'f0_sd': '2.0', 'art_rate': '6.0', 'sig': '3.6', 'bak': '3.9', 'pause_frac': '0.10'}
+    bad_metrics = {'f0_sd': '4.5', 'art_rate': '8.0', 'sig': '2.8', 'bak': '2.9', 'pause_frac': '0.35'}
+    a = [
+        {'spk': '1', 'score': '2.5', 'file': 'a_clean.wav', **ok_metrics},
+        {'spk': '2', 'score': '1.0', 'file': 'b.wav', **ok_metrics},
+    ]
+    b = [
+        # Higher raw score but FAILS radio filter: must NOT displace a_clean.wav
+        {'spk': '1', 'score': '9.0', 'file': 'a_noisy.wav', **bad_metrics},
+        {'spk': '2', 'score': '4.0', 'file': 'b_better.wav', **ok_metrics},
+        {'spk': '3', 'score': '3.0', 'file': 'c.wav', **ok_metrics},
+    ]
     merged = SR.merge_catalogs(a, b)
+    by_spk = {r['spk']: r['file'] for r in merged}
+    assert by_spk == {'1': 'a_clean.wav', '2': 'b_better.wav', '3': 'c.wav'}
     assert [r['spk'] for r in merged] == ['2', '3', '1']
-    assert merged[0]['file'] == 'b_better.wav'
 
 
 def test_fr_and_en_phraseology_hardened_invariants():

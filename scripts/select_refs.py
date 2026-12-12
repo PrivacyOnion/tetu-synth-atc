@@ -15,13 +15,34 @@ KEYS = ['file', 'spk', 'gender', 'score', 'syl_rate', 'art_rate', 'f0_sd', 'f0_r
         'floor_db', 'sig', 'bak', 'ovrl', 'seg_dur', 'text']
 
 
+def passes_radio_filter(r):
+    """Return True if a speaker row satisfies all radio-like prosody and DNSMOS quality thresholds."""
+    try:
+        return (
+            float(r['f0_sd']) <= 3.2
+            and float(r['art_rate']) >= 5.0
+            and float(r['sig']) >= 3.3
+            and float(r['bak']) >= 3.5
+            and float(r['pause_frac']) <= 0.22
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _rank_row(r):
+    return (passes_radio_filter(r), float(r['score']))
+
+
 def merge_catalogs(existing_rows, new_rows):
-    """Merge speaker catalogs keeping the highest-scoring entry per unique speaker_id."""
+    """Merge speaker catalogs keeping the best entry per unique speaker_id.
+
+    Entries passing the radio-like DNSMOS/prosody filter always outrank failing entries
+    so a fast-but-noisy segment never displaces a clean passing prompt for the same speaker.
+    """
     best = {}
     for r in list(existing_rows) + list(new_rows):
         spk = str(r['spk'])
-        sc = float(r['score'])
-        if spk not in best or sc > float(best[spk]['score']):
+        if spk not in best or _rank_row(r) > _rank_row(best[spk]):
             best[spk] = r
     return sorted(best.values(), key=lambda r: -float(r['score']))
 
@@ -69,15 +90,15 @@ def main(argv=None):
     print('total segments', len(rows), flush=True)
 
     prev_rows = []
-    prev_scores = {}
+    prev_ranks = {}
     if args.merge_csv and os.path.exists(args.merge_csv):
         with open(args.merge_csv, encoding='utf-8') as f:
             prev_rows = list(csv.DictReader(f))
         for pr in prev_rows:
             spk_id = str(pr['spk'])
-            sc = float(pr['score'])
-            if spk_id not in prev_scores or sc > prev_scores[spk_id]:
-                prev_scores[spk_id] = sc
+            rk = _rank_row(pr)
+            if spk_id not in prev_ranks or rk > prev_ranks[spk_id]:
+                prev_ranks[spk_id] = rk
 
     out = []
     if rows:
@@ -126,7 +147,7 @@ def main(argv=None):
                 g = 'f' if r['gender'] == 'female' else 'm'
                 name = f'vox2_{spk}_{g}.wav'
                 wav_out = os.path.join(out_dir, name)
-                if not args.no_wav and (spk not in prev_scores or float(r['score']) > prev_scores[spk] or not os.path.exists(wav_out)):
+                if not args.no_wav and (spk not in prev_ranks or _rank_row(r) > prev_ranks[spk] or not os.path.exists(wav_out)):
                     sf.write(wav_out, seg, 16000, subtype='PCM_16')
                 r['file'] = name
                 out.append(r)
