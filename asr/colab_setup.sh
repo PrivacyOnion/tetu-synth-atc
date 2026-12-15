@@ -9,7 +9,7 @@ else
   (cd tetu-synth-atc && git fetch -q && git checkout -q "$BRANCH" && git pull -q)
 fi
 # no torchaudio: asr/rnnt_loss.py is a pure-PyTorch RNN-T loss (torchaudio stopped at 2.11, Colab ships newer torch)
-pip install -q "transformers>=5.13" onnxruntime espeakng-loader phonemizer-fork pyworld soxr librosa soundfile pandas pyarrow
+pip install -q "transformers>=5.13" sentencepiece onnxruntime espeakng-loader phonemizer-fork pyworld soxr librosa soundfile pandas pyarrow
 pip install -q -e "./tetu-synth-atc[tts]" --no-deps
 cd tetu-synth-atc
 python scripts/get_models.py > /content/get_models.log 2>&1

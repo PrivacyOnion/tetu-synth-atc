@@ -7,8 +7,9 @@ Key points
   single 5-20 s training clip, so 20 s real segments are in-distribution.
 - On-the-fly physical VHF radio (tsa.radio4) from the clean TTS render with prob --p-fly (infinite channel
   diversity), otherwise one of the pre-rendered radio realisations is used.
-- Memory-safe RNN-T: the (B, T, U+1, V=13k) joint is computed and back-propagated in micro-batches
-  (--joint-chunk) with gradients accumulated into the detached encoder/decoder outputs.
+- Memory-safe RNN-T: the (B, T, U+1, V=13k) joint only exists one gradient-checkpointed time slice at a time
+  (--joint-chunk frames), loss = pure-PyTorch RNN-T (asr/rnnt_loss.py).
+- Targets are tokenised with the ORIGINAL NeMo SentencePiece model (HF tokenizer segments differently).
 - Targets are normalised ATC words (lowercase, no punctuation, numbers spelled) = the evaluation convention.
 - Model selection never touches the test sets: dev = a fixed subset of UWB-ATCC *train* split (and/or synth val).
 
@@ -21,6 +22,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sys
 import time
 
@@ -145,34 +147,71 @@ def batches(ds_iter, max_batch_sec, pool=256):
 
 
 # --------------------------------------------------------------------------------------------- model
-def spec_augment(feats, rng, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
-    """feats: (B, T, F). In-place zero masks (features are already normalised -> 0 = mean)."""
+def spec_augment(feats, rng, att=None, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
+    """feats: (B, T, F) raw log-mels (NOT normalised: mean ~ -6). Masks are filled with the utterance's mean
+    log-mel (= 'average energy'), never 0, which would be a loud band."""
     B, T, F = feats.shape
     for b in range(B):
+        n = int(att[b].sum()) if att is not None else T
+        fill = feats[b, :n].mean()
         for _ in range(n_freq):
             w = int(rng.integers(0, f_w + 1))
             f0 = int(rng.integers(0, max(1, F - w)))
-            feats[b, :, f0:f0 + w] = 0
-        tw = max(1, int(T * t_frac))
+            feats[b, :n, f0:f0 + w] = fill
+        tw = max(1, int(n * t_frac))
         for _ in range(n_time):
             w = int(rng.integers(0, tw + 1))
-            t0 = int(rng.integers(0, max(1, T - w)))
-            feats[b, t0:t0 + w, :] = 0
+            t0 = int(rng.integers(0, max(1, n - w)))
+            feats[b, t0:t0 + w, :] = fill
     return feats
 
 
-def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, specaug=True):
+_SP = {}
+
+
+def sp_tokenizer(model_id):
+    """The model was trained with NeMo's SentencePiece segmentation; the HF tokenizer segments differently
+    ('Delta' -> _D|el|ta vs _De|l|ta), which makes teacher-forced targets ~uniform (10 nats/token). Use the
+    original .model (ids are identical to the HF vocab, so HF decoding stays valid)."""
+    import glob
+    import tarfile
+    import sentencepiece as spm
+    if model_id in _SP:
+        return _SP[model_id]
+    local = os.path.join(model_id, 'tokenizer.model') if os.path.isdir(model_id) else None
+    if not (local and os.path.exists(local)):
+        cache = os.path.expanduser('~/.cache/nemotron_sp')
+        local = os.path.join(cache, model_id.replace('/', '__') + '.model')
+        if not os.path.exists(local):
+            from huggingface_hub import hf_hub_download, list_repo_files
+            nemo = [f for f in list_repo_files(model_id) if f.endswith('.nemo')][0]
+            p = hf_hub_download(model_id, nemo)
+            os.makedirs(cache, exist_ok=True)
+            with tarfile.open(p) as tf:
+                m = [x for x in tf.getmembers() if x.name.endswith('tokenizer.model')][0]
+                with open(local, 'wb') as f:
+                    f.write(tf.extractfile(m).read())
+    _SP[model_id] = spm.SentencePieceProcessor(model_file=local)
+    _SP[model_id + '#path'] = local
+    return _SP[model_id]
+
+
+def _sp_file(model_id):
+    sp_tokenizer(model_id)
+    return _SP[model_id + '#path']
+
+
+def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
-    tok = processor.tokenizer
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
     inp = processor(wavs, sampling_rate=SR, language=[b['lang'] for b in batch], return_tensors='pt')
     feats = inp['input_features'].to(device)
-    if specaug:
-        feats = spec_augment(feats, rng)
     att = inp['attention_mask'].to(device)
+    if specaug:
+        feats = spec_augment(feats, rng, att)
     prompt_ids = inp['prompt_ids'].to(device)
-    labels = [tok(b['text'], add_special_tokens=False).input_ids for b in batch]
+    labels = [sp.encode(b['text']) for b in batch]
     U = max(len(l) for l in labels)
     lab = torch.full((len(batch), U), blank, dtype=torch.long)
     for i, l in enumerate(labels):
@@ -258,6 +297,8 @@ def main(argv=None):
     rng = np.random.default_rng(a.seed)
     device = 'cuda'
     processor = AutoProcessor.from_pretrained(a.model)
+    sp = sp_tokenizer(a.model)
+    sp_path = _sp_file(a.model)
     model = AutoModelForRNNT.from_pretrained(a.model, dtype=torch.float32).to(device)
     model.train()
     if a.freeze_pre:
@@ -289,7 +330,7 @@ def main(argv=None):
         batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
-            loss = rnnt_step(model, processor, batch, la, device, rng, a.joint_chunk)
+            loss = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk)
         except torch.OutOfMemoryError:
             opt.zero_grad(set_to_none=True)
             torch.cuda.empty_cache()
@@ -322,9 +363,11 @@ def main(argv=None):
                 best = score
                 model.save_pretrained(os.path.join(a.out, 'best'))
                 processor.save_pretrained(os.path.join(a.out, 'best'))
+                shutil.copy(sp_path, os.path.join(a.out, 'best', 'tokenizer.model'))
                 print(f'  -> new best {best:.2f}, saved', flush=True)
     model.save_pretrained(os.path.join(a.out, 'last'))
     processor.save_pretrained(os.path.join(a.out, 'last'))
+    shutil.copy(sp_path, os.path.join(a.out, 'last', 'tokenizer.model'))
     print('done', flush=True)
 
 
