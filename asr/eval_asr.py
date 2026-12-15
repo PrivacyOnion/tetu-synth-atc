@@ -82,8 +82,12 @@ def transcribe(model, processor, wavs, lookahead=6, language='en-US', batch_size
 
 
 def score(items, hyps):
+    from atc_norm import spellfix
     pairs = [{'ref': it['ref'], 'hyp': norm(h), 'raw': h, 'id': it['id']} for it, h in zip(items, hyps)]
-    return AM.evaluate_predictions(pairs, lang='en')['overall'], pairs
+    summ = AM.evaluate_predictions(pairs, lang='en')['overall']
+    fixed = [{'ref': spellfix(p['ref']), 'hyp': spellfix(p['hyp']), 'id': p['id']} for p in pairs]
+    summ['wer_fix_pct'] = AM.evaluate_predictions(fixed, lang='en')['overall']['wer_pct']   # typo-corrected refs
+    return summ, pairs
 
 
 def main(argv=None):

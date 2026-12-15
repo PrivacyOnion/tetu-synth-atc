@@ -22,6 +22,26 @@ CANON = {
     'alpha': 'alfa', 'juliet': 'juliett', 'okay': 'ok', 'niner': 'nine', 'tree': 'three', 'fife': 'five',
     'whisky': 'whiskey', 'x-ray': 'xray',
 }
+# Unambiguous misspellings found in the UWB-ATCC *train* references (edit distance 1-2 to a frequent word,
+# letter swaps / typos only; truncated words like 'descen' or 'contac' are NOT touched, they are what was heard).
+# Applied symmetrically to references and hypotheses, and only for the secondary 'wer_fix' score; the primary
+# WER keeps the official references untouched.
+SPELLFIX = {
+    'squak': 'squawk', 'squaking': 'squawking', 'conact': 'contact', 'conatact': 'contact', 'cotact': 'contact',
+    'contatc': 'contact', 'reqeust': 'request', 'lufthasna': 'lufthansa', 'inboud': 'inbound', 'inboudn': 'inbound',
+    'approching': 'approaching', 'internatinal': 'international', 'restrctions': 'restrictions',
+    'avaliable': 'available', 'avialable': 'available', 'singapure': 'singapore', 'sinagapore': 'singapore',
+    'singapoore': 'singapore', 'singapoor': 'singapore', 'chamrock': 'shamrock', 'maintaning': 'maintaining',
+    'passinf': 'passing', 'cimbing': 'climbing', 'ligher': 'higher', 'mintues': 'minutes', 'evning': 'evening',
+    'corection': 'correction', 'afetrnoon': 'afternoon', 'iberaia': 'iberia', 'malaisian': 'malaysian',
+    'turbolence': 'turbulence', 'comming': 'coming', 'izrael': 'israel',
+}
+
+
+def spellfix(s):
+    return ' '.join(SPELLFIX.get(w, w) for w in s.split())
+
+
 LETTER = {  # single capital letters spelled out by models ("OK-ABC", "runway 24L")
     'a': 'alfa', 'b': 'bravo', 'c': 'charlie', 'd': 'delta', 'e': 'echo', 'f': 'foxtrot', 'g': 'golf',
     'h': 'hotel', 'i': 'india', 'j': 'juliett', 'k': 'kilo', 'l': 'lima', 'm': 'mike', 'n': 'november',
