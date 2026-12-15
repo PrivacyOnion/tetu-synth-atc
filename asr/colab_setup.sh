@@ -9,7 +9,7 @@ else
   (cd tetu-synth-atc && git fetch -q && git checkout -q "$BRANCH" && git pull -q)
 fi
 TV=$(python -c "import torch;print(torch.__version__.split('+')[0])")
-CU=$(python -c "import torch;print('cu'+torch.version.cuda.replace('.',''))")
+CU=$(python -c "import torch;print('cu'+torch.version.cuda.replace('.','') if torch.version.cuda else 'cpu')")
 pip install -q "torchaudio==${TV}" --index-url "https://download.pytorch.org/whl/${CU}" || pip install -q torchaudio
 pip install -q "transformers>=5.13" onnxruntime espeakng-loader phonemizer-fork pyworld soxr librosa soundfile pandas pyarrow
 pip install -q -e "./tetu-synth-atc[tts]" --no-deps
