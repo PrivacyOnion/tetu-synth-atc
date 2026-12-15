@@ -41,6 +41,7 @@ from atc_norm import norm, tsa_relabel
 LOOKAHEADS = (0, 3, 6, 13)                   # = config.supported_num_lookahead_tokens (1 is not supported at inference)
 LA_WEIGHTS = (0.35, 0.15, 0.35, 0.15)        # emphasise 80 ms and 560 ms deployment points
 EN_ONLY = os.environ.get('TSA_EN_ONLY', '0') == '1'
+CZ_GREET = {'ahoj', 'dobry', 'dobre', 'den', 'vecer', 'hezky', 'diky', 'shledanou', 'nashledanou', 'cau', 'dekuji'}
 GAIN_DB = tuple(float(x) for x in os.environ.get('TSA_GAIN_DB', '-42,-12').split(','))
 SR = 16000
 QC_MAX_WER = float(os.environ.get('QC_MAX_WER', '0.35'))
@@ -65,6 +66,8 @@ def read_manifest(spec):
                         continue
                     if EN_ONLY and r.get('target_lang', 'en-US') != 'en-US':
                         continue
+                    if r.get('target_lang', 'en-US') == 'en-US' and CZ_GREET.intersection(r['text'].split()):
+                        continue      # UWB-ATCC transcripts drop Czech courtesy words; labelled ones taught 'ahoj' insertions
                     if r['text'] and 0.4 <= r['duration'] <= 25:
                         rows.append(r)
     return rows, float(w or 1.0), spec

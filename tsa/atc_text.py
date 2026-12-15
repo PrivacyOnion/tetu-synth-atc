@@ -177,8 +177,10 @@ SCENARIOS = [
          ),
     dict(name='LKAA', country='cz', fr=0.0, swiss=False, w=14, acc=True,   # Praha ACC en-route sectors
          fac={'twr': ('praha radar', ''), 'app': ('praha radar', ''), 'ctl': ('praha radar', ''), 'gnd': ('praha radar', '')},
-         nxt=['wien radar', 'rhein radar', 'munchen radar', 'warszawa radar', 'bratislava control', 'praha arrival', 'praha radar',
-              'langen radar', 'bremen radar', 'wien control', 'warszawa control', 'praha information', 'brno radar', 'ruzyne tower'],
+         # English sector names dominate the UWB-ATCC references (warsaw, munich, vienna); local forms kept rarer
+         nxt=['wien radar', 'vienna radar', 'rhein radar', 'munich radar', 'munich radar', 'munchen radar', 'warsaw radar',
+              'warsaw radar', 'warszawa radar', 'bratislava control', 'praha arrival', 'praha radar', 'langen radar',
+              'bremen radar', 'vienna control', 'warsaw control', 'praha information', 'brno radar', 'ruzyne tower'],
          rwy=['zero six', 'two four', 'one two', 'three zero'],
          dest=['frankfurt', 'vienna', 'warsaw', 'munich', 'moscow', 'istanbul', 'kiev', 'budapest', 'berlin', 'prague'],
          wpt=['kolad', 'abrax', 'varik', 'letko', 'kemad', 'odnem', 'lagar', 'tomti', 'marem', 'vemut', 'padka', 'makal',
