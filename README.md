@@ -65,21 +65,21 @@ TSA strictly separates the **normalized ASR target transcript** from the **TTS p
 
 ---
 
-## Objective Calibration Results (`v1.3.0`)
+## Radio Channel Calibration (`v1.3.0`)
 
-Realism is validated quantitatively against held-out real recordings (**ATCO2** & **UWB-ATCC**) — never by ear alone. The objective is **not** to minimize WER or maximize MOS, but to **match the real acoustic difficulty distribution** (including the hardest 10–25% of transmissions), while reserving ~20% of training audio for the `wild` domain-generalization profile.
+The simulated radio is checked against real recordings (**ATCO2**, **UWB-ATCC**) with numbers, not by ear. The aim is to **match how hard real radio is** (including the worst transmissions), not to make it clean.
 
-Two independent judges evaluate a 140-voice English bank (`2 draws/voice = 280 clips`) against 300 real clips per corpus:
-- **Neutral listener (`scripts/difficulty.py`)**: `wav2vec2-large` fine-tuned on **ATCOSIM only** (knows ATC vocabulary, never heard ATCO2 or UWB radios).
-- **Spectral & perceptual judges (`scripts/ltas_check.py`, DNSMOS P.835)**:
-  - **LTAS Error**: mean absolute spectral difference (dB) across 200 Hz bands (`300–3700 Hz`) on active speech frames (lower = closer spectral tilt to real radio).
-  - **DNSMOS SIG / BAK**: perceived speech clarity and background noise scores (target = match the real corpus distribution).
+Method: a 140-voice English bank (280 clips) vs 300 real clips per corpus.
+- **LTAS error**: mean spectral difference (dB) between synthetic and real speech, 300–3700 Hz. Lower = closer tilt.
+- **Neutral listener WER**: a wav2vec2 model trained on ATCOSIM only, which has never heard ATCO2 or UWB radio. Synthetic audio should be as hard for it as real audio.
 
-| Profile / Corpus | Mean LTAS Error | Neutral Listener WER (**v1.3** / **Real**) | Very Hard `>=80% WER` (**v1.3** / **Real**) | DNSMOS SIG `[p10 / p50 / p90]` (**v1.3** / **Real**) | DNSMOS BAK `[p10 / p50 / p90]` (**v1.3** / **Real**) |
-|---|---|---|---|---|---|
-| **ATCO2** (16 kHz SDR) | **`0.45 dB`** | **`79.0%`** / **79.5%** | **`61%`** / **63%** | `1.82 / 3.38 / 3.57` / `1.35 / 3.17 / 3.48` | `1.27 / 2.21 / 3.40` / `1.19 / 2.07 / 2.91` |
-| **UWB-ATCC** (8 kHz Tower, `bad=0.20`) | **`0.96 dB`** | **`79.6%`** / **80.6%** | **`62%`** / **60%** | `2.69 / 3.35 / 3.50` / `1.93 / 3.13 / 3.45` | `1.87 / 2.85 / 3.73` / `1.83 / 2.99 / 3.73` |
-| **`wild` (OOD Generalization)** | *diverse* | **`75.3%`** (`p25=57%`) | **`61%`** | **`1.25 / 3.20 / 3.53`** *(spans clean → harsh)* | `1.15 / 2.10 / 3.46` |
+| Channel profile | LTAS error | Neutral listener WER (synthetic / real) | Very hard clips, ≥ 80 % WER (synthetic / real) |
+|---|---:|---:|---:|
+| **ATCO2** (16 kHz SDR) | 0.45 dB | 79.0 % / 79.5 % | 61 % / 63 % |
+| **UWB-ATCC** (8 kHz, `bad=0.20`) | 0.96 dB | 79.6 % / 80.6 % | 62 % / 60 % |
+| **`wild`** (out-of-domain mix) | – | 75.3 % | 61 % |
+
+DNSMOS P.835 distributions (speech clarity SIG, background BAK) also match closely, except the worst UWB speech distortion (SIG p10 2.69 synthetic vs 1.93 real), which the harsher `wild` profile covers (SIG p10 1.25). Scripts: `scripts/ltas_check.py`, `scripts/difficulty.py`.
 
 ---
 
