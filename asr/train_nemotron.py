@@ -127,14 +127,15 @@ class MixDataset(torch.utils.data.IterableDataset):
         wid = wi.id if wi else 0
         rng = np.random.default_rng(self.seed * 9973 + wid + int(time.time()) % 100000)
         chans = {s: R4.Channel(style=s) for s in self.styles}
-        ws = np.array([w for _, w, _ in self.sources], dtype=np.float64)
-        ws /= ws.sum()
+        wfn = lambda: (lambda v: v / v.sum())(np.array([w if rows else 0.0 for rows, w, _ in self.sources], dtype=np.float64))
+        ws = wfn()                         # sources still empty (being generated / transferred) get weight 0
         prev = None
         n_out = 0
         while True:
             n_out += 1
             if n_out % 3000 == 0:          # pick up utterances generated since the last read
                 self.sources = [read_manifest(sp) for _, _, sp in self.sources]
+                ws = wfn()
             rows = self.sources[int(rng.choice(len(self.sources), p=ws))][0]
             y, r = self._one(rng, chans, rows, prev)
             texts, lang = [r['text']], r.get('target_lang', 'en-US')
