@@ -4,7 +4,7 @@ Writes a JSON + markdown report: per-tensor relative change, delta spectrum (top
 effective rank), NaN/Inf, BatchNorm running-stat drift (synthetic-domain miscalibration risk),
 and token-level drift of the decoder embedding / joint output rows.
 
-usage: python asr/weight_autopsy.py --ft /content/runs/run3/best --out /content/runs/run3/autopsy
+usage: python asr/weight_autopsy.py --ft runs/r1/best --out runs/r1/autopsy
 """
 import argparse
 import glob

@@ -12,7 +12,7 @@ Voice per utterance follows TSA's own accent sampler (tsa.gen.choose_accent: air
 Only CLEAN audio is written (+ manifest rows with always_fly=true): the trainer renders a fresh tsa.radio4 VHF
 channel on every epoch. With --qc-model every utterance is re-recognised and its WER stored as qc_wer (training drops qc_wer > QC_MAX_WER).
 
-usage (Colab GPU):  python asr/omni_synth.py --out /content/synth/omni1 --num 20000 --prompts /content/omni_prompts
+usage:  python asr/omni_synth.py --out synth/omni --num 20000 --prompts prompts
 """
 import argparse
 import json

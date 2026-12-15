@@ -13,7 +13,7 @@ Key points
 - Targets are normalised ATC words (lowercase, no punctuation, numbers spelled) = the evaluation convention.
 - Model selection never touches the test sets: dev = a fixed subset of UWB-ATCC *train* split (and/or synth val).
 
-usage (Colab):
+usage:
   python asr/train_nemotron.py --train synth/v1/manifest.jsonl:1.0 --dev-uwb-train 400 --out runs/ft_v1
 """
 import argparse

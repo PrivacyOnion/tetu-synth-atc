@@ -3,7 +3,7 @@
 Prints the most frequent deletions / insertions / substitutions, empty-output rate and WER by duration bin,
 to decide which TSA generator improvements matter most.
 
-usage: python asr/error_analysis.py --model /content/runs/run2/best --n 1500 --lookahead 6
+usage: python asr/error_analysis.py --model runs/r1/best --n 1500 --lookahead 6
 """
 import argparse
 import collections
