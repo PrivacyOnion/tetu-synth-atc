@@ -628,3 +628,24 @@ def test_generate_dataset_noise_only_ratio_and_fr_batch(tmp_path):
     assert Q.asr_batch([]) == []
     prepped = Q._prep_wav(np.ones(1000, dtype=np.float32))
     assert len(prepped) == 9000 and abs(float(np.abs(prepped).max()) - 0.9) < 1e-4
+
+
+def test_disfluent_fillers_spoken_not_labelled():
+    import random as _r
+    from tsa import atc_text as T
+    n_fill = n_corr = 0
+    for i in range(300):
+        g = T.Gen(f'disfl{i}')
+        u, meta = g.build()
+        if u.lang != 'en':
+            continue
+        before = u.transcript().split()
+        T.disfluent(u, _r.Random(i))
+        label = u.transcript().split()
+        spoken = ' '.join(t for _, t in u.segments()).replace(',', ' ').split()
+        assert not set(label) & {'uh', 'um', 'er', 'eh', 'uhm'}
+        n_fill += any(w in ('uh', 'um', 'er', 'eh', 'uhm') for w in spoken)
+        if 'correction' in label and 'correction' not in before:
+            n_corr += 1
+        assert len(label) >= len(before)
+    assert n_fill > 50 and n_corr > 0

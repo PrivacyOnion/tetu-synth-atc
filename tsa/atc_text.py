@@ -1675,8 +1675,56 @@ class Gen:
             u.w('roger' if not fr else 'reçu')
 
 
+# Spontaneous-speech layer (TSA_P_DISFL = share of English utterances affected). Real controllers and pilots hesitate,
+# restart words and correct themselves; read-speech TTS never does. UWB-ATCC references drop fillers (0 'uh'/'eh'
+# in 5.6k train transcripts) but keep repeated words ('radar radar contact') and 'correction': fillers are spoken
+# only (empty label), repeats and corrections are spoken AND labelled.
+P_DISFL = float(os.environ.get('TSA_P_DISFL', '0'))
+FILLERS = ['uh', 'uh', 'um', 'er', 'eh', 'uhm']
+_DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+
+
+def disfluent(u, r):
+    """In-place: fillers before a number / after the opening words, a restarted word, a self-correction."""
+    toks = u.toks
+    if len(toks) < 3:
+        return u
+    if r.random() < 0.7:                              # 1-2 fillers (spoken, not labelled)
+        for _ in range(1 if r.random() < 0.7 else 2):
+            cand = [i for i in range(1, len(toks)) if toks[i][0] in _DIG and toks[i - 1][0] not in _DIG]
+            i = r.choice(cand) if cand and r.random() < 0.6 else r.randrange(1, len(toks))
+            comma = r.random() < 0.5 and i < len(toks) and toks[i][2] != ','
+            toks.insert(i, ('', u.lang, r.choice(FILLERS) + (',' if comma else '')))
+    if r.random() < 0.35:                             # restart: first word of a phrase said twice (labelled)
+        cand = [i for i, t in enumerate(toks) if t[0] and t[0] == t[2] and t[0] not in _DIG]
+        if cand:
+            i = r.choice(cand)
+            w0 = toks[i][0].split()[0]
+            toks.insert(i, (w0, toks[i][1], w0 + (',' if r.random() < 0.3 else '')))
+    if r.random() < 0.12:                             # self-correction of a number group (labelled)
+        runs, j = [], 0
+        while j < len(toks):
+            k = j
+            while k < len(toks) and toks[k][0] in _DIG:
+                k += 1
+            if k - j >= 2:
+                runs.append((j, k))
+            j = max(k, j + 1)
+        if runs:
+            j, k = r.choice(runs)
+            wrong = list(toks[j:k])
+            m = r.randrange(len(wrong))
+            d = r.choice([x for x in _DIG if x != wrong[m][0]])
+            wrong[m] = (d, wrong[m][1], d)
+            toks[j:j] = wrong + [('', u.lang, ','), ('correction', u.lang, 'correction')]
+    return u
+
+
 def sample(gen):
     u, meta = gen.build()
+    if P_DISFL > 0 and u.lang == 'en' and gen.r.random() < P_DISFL:
+        disfluent(u, gen.r)
+        meta['disfl'] = True
     text = ' '.join(u.transcript().split())
     return text, u.segments(), meta
 
