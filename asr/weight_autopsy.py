@@ -4,7 +4,7 @@ Writes a JSON + markdown report: per-tensor relative change, delta spectrum (top
 effective rank), NaN/Inf, BatchNorm running-stat drift (synthetic-domain miscalibration risk),
 and token-level drift of the decoder embedding / joint output rows.
 
-usage: python asr/weight_autopsy.py --ft runs/r1/best --out runs/r1/autopsy
+usage: python asr/weight_autopsy.py --ft runs/r1/best --out runs/r1/autopsy [--base runs/r0/best]
 """
 import argparse
 import glob
@@ -26,6 +26,8 @@ def load_sd(path):
 
 
 def base_dir(model_id):
+    if os.path.isdir(model_id):
+        return model_id
     from huggingface_hub import snapshot_download
     return snapshot_download(model_id, allow_patterns=['*.safetensors', '*.json'])
 
@@ -97,9 +99,11 @@ def main():
             if r['shape'] and r['shape'][0] in (V, V + 1) and len(r['shape']) == 2:
                 b, f = base[n].to(dev).float(), ft[n].to(dev).float()
                 drift = (f - b).norm(dim=1) / (b.norm(dim=1) + 1e-6)
-                top = torch.topk(drift[:V], 40)
-                tok[n] = dict(top=[(sp.id_to_piece(int(i)), round(float(v), 4)) for v, i in zip(top.values, top.indices)],
+                piece = lambda i: sp.id_to_piece(i) if i < V else '<blank>'  # noqa: E731
+                top = torch.topk(drift, 40)
+                tok[n] = dict(top=[(piece(int(i)), round(float(v), 4)) for v, i in zip(top.values, top.indices)],
                               median=float(drift.median()),
+                              blank=round(float(drift[V]), 4) if drift.numel() > V else None,
                               probe={w: [(sp.id_to_piece(i), round(float(drift[i]), 4)) for i in sp.encode(w)]
                                      for w in ('praha', 'radar', 'ahoj', 'rhein', 'by', 'bye', 'flight level', 'lufthansa', 'squawk')})
     except Exception as e:  # noqa: BLE001
