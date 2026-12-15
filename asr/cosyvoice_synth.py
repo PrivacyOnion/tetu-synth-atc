@@ -42,7 +42,7 @@ Python 3.13 / Colab A100 compatibility & exact install:
     python -m uv venv --seed --python 3.11 /content/cosyvoice
     C=/content/cosyvoice/bin/python
     "$C" -m pip install -q "setuptools<81" wheel
-    "$C" -m pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+    "$C" -m pip install -q torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cu121
     "$C" -m pip install -q numpy==1.26.4 transformers==4.51.3 "huggingface-hub>=0.30,<1.0" \
       diffusers==0.29.0 conformer==0.3.2 HyperPyYAML==1.2.3 omegaconf==2.3.0 hydra-core==1.3.2 \
       inflect==7.3.1 librosa==0.10.2 lightning==2.2.4 matplotlib==3.7.5 modelscope==1.20.0 \
