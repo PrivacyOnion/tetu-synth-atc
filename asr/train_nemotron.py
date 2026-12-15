@@ -88,6 +88,10 @@ class MixDataset(torch.utils.data.IterableDataset):
         else:
             y = _load(r['audio_filepath'])
         y = np.asarray(y, np.float32)
+        if rng.random() < 0.5:   # speed perturbation: real ATC is ~6 % faster than TSA on average
+            import soxr
+            f = rng.uniform(0.95, 1.15)
+            y = soxr.resample(y, SR * f, SR).astype(np.float32)
         return y / (np.abs(y).max() + 1e-9) * 0.9, r
 
     def __iter__(self):
