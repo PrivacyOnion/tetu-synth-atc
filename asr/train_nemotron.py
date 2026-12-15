@@ -399,16 +399,43 @@ def load_dev_uwb_train(n, seed=11):
     return items
 
 
-def dev_eval(model, processor, items, lookaheads=(0, 6)):
+def dev_eval(model, processor, items, lookaheads=(0, 6), dump=None):
+    """WER per lookahead; with dump=path also writes every hypothesis (per-utterance regression analysis)."""
     import eval_asr as E
     model.eval()
-    out = {}
+    out, rows = {}, {it['id']: {'id': it['id'], 'ref': it['ref'], 'dur': round(len(it['audio']) / SR, 2)} for it in items}
     for la in lookaheads:
         hyps = E.transcribe(model, processor, [it['audio'] for it in items], la, 'en-US', 32)
         summ, _ = E.score(items, hyps)
         out[la] = summ['wer_pct']
+        for it, h in zip(items, hyps):
+            rows[it['id']][f'hyp{la}'] = norm(h)
     model.train()
+    if dump:
+        with open(dump, 'w', encoding='utf-8') as f:
+            for r in rows.values():
+                f.write(json.dumps(r) + '\n')
     return out
+
+
+def load_dev_synth(spec, n, seed=123):
+    """Held-out synthetic dev: n clean TTS rows rendered once through a fixed random radio channel (atco2/uwb/wild).
+    Real-dev WER rising while this keeps falling = the encoder specialising on synthetic audio."""
+    from tsa import radio4 as R4
+    rows, _, _ = read_manifest(spec)
+    rng = np.random.default_rng(seed)
+    rows = [rows[i] for i in rng.permutation(len(rows))[:n]]
+    chans = {s: R4.Channel(style=s) for s in ('atco2', 'uwb', 'wild')}
+    items = []
+    for r in rows:
+        y = _load(r.get('clean') or r['audio_filepath'])
+        st = ('atco2', 'uwb', 'wild')[int(rng.integers(3))]
+        try:
+            y, _ = chans[st](y, rng, role=r.get('role', 'pilot'))
+        except Exception:
+            pass
+        items.append({'id': r.get('uid', str(len(items))), 'audio': set_level(np.asarray(y, np.float32), rng), 'ref': r['text']})
+    return items
 
 
 # --------------------------------------------------------------------------------------------- main
@@ -444,6 +471,9 @@ def main(argv=None):
     ap.add_argument('--train-joint', action='store_true')
     ap.add_argument('--lr-joint', type=float, default=2e-4)
     ap.add_argument('--dev-at-start', action='store_true')
+    ap.add_argument('--dev-synth', default='', help="held-out synthetic manifest 'path' (never in --train)")
+    ap.add_argument('--dev-synth-n', type=int, default=300)
+    ap.add_argument('--save-evals', action='store_true', help='keep a checkpoint + dev hypotheses at every evaluation')
     ap.add_argument('--p-speed', type=float, default=0.5)
     ap.add_argument('--speed-min', type=float, default=0.95)
     ap.add_argument('--speed-max', type=float, default=1.15)
@@ -536,6 +566,7 @@ def main(argv=None):
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
+    dev_syn = load_dev_synth(a.dev_synth, a.dev_synth_n) if a.dev_synth else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
     bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')
     dropped = 0
@@ -605,9 +636,16 @@ def main(argv=None):
             run_loss = []
         if dev and (step % a.eval_every == 0 or step == a.steps):
             swap_ema()
-            d = dev_eval(model, processor, dev)
+            d = dev_eval(model, processor, dev, dump=os.path.join(a.out, f'dev_hyps_{step}.jsonl') if a.save_evals else None)
             print(f'[dev step {step}] {d}', flush=True)
-            log.write(json.dumps({'step': step, 'dev': d}) + '\n')
+            rec = {'step': step, 'dev': d}
+            if dev_syn:
+                ds = dev_eval(model, processor, dev_syn, lookaheads=(6,))
+                rec['dev_synth'] = ds
+                print(f'[dev-synth step {step}] {ds}', flush=True)
+            log.write(json.dumps(rec) + '\n')
+            if a.save_evals:
+                model.save_pretrained(os.path.join(a.out, f'step{step}'))
             score = float(np.mean(list(d.values())))
             if score < best:
                 best = score
