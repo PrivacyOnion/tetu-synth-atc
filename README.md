@@ -5,7 +5,7 @@
 ![Version](https://img.shields.io/badge/Version-v1.8.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
-**Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
+**Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models. The `asr-nemotron` branch uses it to train a **streaming ASR on 100 % synthetic speech** (see [Streaming ASR](#streaming-asr-trained-on-100-synthetic-speech-asr-nemotron-branch-work-in-progress)).
 
 ### Why TSA?
 - **Zero LLM hallucinations**: deterministic stochastic grammar grounded in real European airports, ICAO/SERA phraseology, and automated 10-invariant text auditing.
@@ -113,22 +113,6 @@ Two independent judges evaluate a 140-voice English bank (`2 draws/voice = 280 c
 | **`wild` (OOD Generalization)** | *diverse* | **`75.3%`** (`p25=57%`) | **`61%`** | **`1.25 / 3.20 / 3.53`** *(spans clean → harsh)* | `1.15 / 2.10 / 3.46` |
 
 > *Calibration findings (`v1.3.0`): Re-verifying UWB with `bad=0.20` brought Neutral Listener WER to `79.6%` (vs `80.6%` real) and Very Hard clips to `62%` (vs `60%` real) with identical BAK quantiles (`p10=1.87 vs 1.83`, `p90=3.73 vs 3.73`). A 3-point overdrive sweep confirmed that raising UWB clipping/drive degrades WER (`83.6–86.9%`) without closing `SIG p10`, so UWB defaults stay locked while `wild` (`SIG p10 = 1.25`) covers harsh speech-distortion edge cases. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4`.*
-
----
-
-## End-to-End Downstream ASR Benchmark (`v1.5.0`)
-
-To prove real downstream ASR impact beyond acoustic proxies, we fine-tuned `Jzuluaga/wav2vec2-large-960h-lv60-self-en-atc-atcosim` (trained on clean ATCOSIM only, **zero real ATCO2 or UWB training data**) on just **1,200 clean synthetic TSA utterances (75.8 min)** × 6 epochs with on-the-fly [`RadioAugment`](tsa/torch_augment.py) on Kaggle Tesla T4 GPU, and evaluated strictly held-out real **ATCO2** (`n=294`) and **UWB-ATCC** (`n=277`) recordings using [`tsa/atc_metrics.py`](tsa/atc_metrics.py):
-
-| Mode (0 s real ATCO2 / UWB train data) | ATCO2 WER | ATCO2 CER | ATCO2 Digit WER | ATCO2 Very Hard | ATCO2 Callsign F1 | UWB WER | UWB CER | UWB Digit WER | UWB Very Hard | UWB Callsign F1 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Baseline** (`ATCOSIM` only, no TSA) | `79.48%` | `55.12%` | `60.90%` | `63.27%` | `4.15%` | `80.64%` | `56.44%` | `59.56%` | `59.57%` | `3.05%` |
-| **TSA `clean_only`** (Piper TTS, no `radio4`) | `76.46%` | `50.53%` | `60.07%` | `55.44%` | `7.31%` | `78.22%` | `51.92%` | `62.91%` | `55.23%` | `4.31%` |
-| **TSA `no_wild`** (`radio4` 50% ATCO2 / 50% UWB) | `67.24%` | `40.02%` | `42.23%` | `38.10%` | **`15.35%`** | **`68.23%`** | `42.19%` | `39.05%` | `35.74%` | **`11.35%`** |
-| **TSA `full`** (`radio4` **40% ATCO2 / 40% UWB / 20% Wild**) | **`66.79%`** | **`39.79%`** | **`41.67%`** | **`37.07%`** | `13.34%` | `68.34%` | **`42.04%`** | **`38.81%`** | **`35.02%`** | `9.90%` |
-
-- **Key proof**: Clean TTS alone gives only `-2.4` to `-3.0 pts` WER (and degrades UWB Digit WER `59.6% → 62.9%`). Adding TSA's physical VHF AM `radio4` + on-the-fly `RadioAugment` slashes **ATCO2 WER by `-12.7 pts`**, **UWB WER by `-12.3 pts`**, **Digit/Number WER by `-19.2` to `-20.8 pts` (`-32%` to `-35%` relative)**, cuts **Very Hard (`>=80% WER`) clips by `-25` to `-26 pts`**, and multiplies **Callsign F1 by `3.2×–3.7×`**.
-- **End-to-end production CLI verification**: `scripts/generate_dataset.py --num-en 20 --num-fr 0 --save-clean --export-parquet --embed-audio` ran live with the 21 active Piper ONNX models (`20/20 written`, `0 dropped`, `0 speaker overlap`, identical `train`/`val` Parquet schemas with embedded binary audio bytes).
 
 ---
 
@@ -408,7 +392,7 @@ All paths default relative to the repository root and can be overridden via `TSA
 - [x] **Deep Self-Audit & Independent Subagent Hardening (`v1.3.1`)**: strict `force_speaker` train/val leakage enforcement, EN retry loop & clean non-resume `_fr_cand` purge, `flap_t`/`r_tap` L2 accent ordering fix, local European ATCO accents across all 47 airports, `œ → oe` French WER fix, 100% ASCII EN transcripts, unit-aware VHF bands, DSP `inf`/`NaN`/short-audio guards, and atomic/symlink-safe `get_models.py`.
 - [x] **100% VoxPopuli FR Coverage & Filter-Aware Merge (`v1.4.0`)**: screened all **15/15 VoxPopuli FR shards** (52,260 segments across `test`, `validation`, `train0..12`), upgrading `select_refs.merge_catalogs()` to prioritize quality-gate-passing segments and scaling the screened French voice pool to 320 unique speakers; lazy-imported ML backends in `voices.py`/`fr_quality.py` and expanded offline tests.
 - [x] **Production Red-Team Hardening & Packaging (`v1.4.1`)**: fixed silent `l2:*` accent drop (`gen4.py` + `generate_dataset.py` routing `l2:*` → `l2arctic` and native → native EN), stratified train/val speaker splits by gender (FR) & model (EN) with gender-preserving retries, bounded `passes_radio_filter()` (`art_rate <= 9.0`, `t20 <= 85 ms`, `seg_dur >= 4.5 s` → **222 clean FR speakers, 72 F / 150 M**), chunked bounded-RAM FR synthesis (`--fr-chunk-size`, `--clean-cache`, `rejected_fr.jsonl`), distributed `--shard-index`/`--num-shards`, uniform HF Parquet schema (`--embed-audio`), separated `atempo`/`rb` prompt caches, bundled `data/` in non-editable wheel builds, removed dead `data/ref/` pickles, trimmed `get_models.py` default to the 21 active EN models, and switched `gen_en_bank.py` default gate to ATCOSIM-only ASR.
-- [x] **End-to-End Downstream ASR Proof, Aviation Metrics & On-the-Fly Augmentation (`v1.5.0`)**: built `tsa/atc_metrics.py` (WER, CER, Digit WER, Callsign Exact/F1), `tsa/torch_augment.py` (`RadioAugment` + `ATCRadioCollator`), `scripts/eval_asr.py`, and `scripts/train_asr_benchmark.py`; proved on Kaggle Tesla T4 GPU (zero real ATCO2/UWB training data, 75.8 min synthetic TSA × 6 epochs) that TSA `full` cuts held-out real **ATCO2 WER `79.5% → 66.8%`** (`-12.7 pts`, Digit WER `-19.2 pts` / `-31.6%` rel, Very Hard `-26.2 pts`), **UWB WER `80.6% → 68.3%`** (`-12.3 pts`, Digit WER `-20.8 pts` / `-34.8%` rel), and verified live end-to-end `generate_dataset.py` + embedded-audio HF Parquet generation.
+- [x] **Aviation Metrics & On-the-Fly Augmentation (`v1.5.0`)**: `tsa/atc_metrics.py` (WER, CER, Digit WER, Callsign Exact/F1), `tsa/torch_augment.py` (`RadioAugment` + `ATCRadioCollator`), `scripts/eval_asr.py`, `scripts/train_asr_benchmark.py` (first wav2vec2 proof of concept, superseded by the Nemotron pipeline in `asr/`), and end-to-end `generate_dataset.py` + embedded-audio HF Parquet export.
 - [x] **Acoustic Realism, Richer Phraseology & GPU-Batched French Tooling (`v1.6.0`)**: upgraded `tsa/radio4.py` & `tsa/torch_augment.py` with lossy MP3/Opus streaming codecs (`voip_stream`), early PTT release cut-offs, weak-carrier `squelch_chatter` dropouts (`handheld_harsh`), real 2-voice AM co-channel crosstalk (`heterodyne` `interferer` + `ATCRadioCollator`), and `noise_only()` VHF noise/squelch negative clips (`--noise-only-ratio` in `generate_dataset.py`); enriched EN/FR phraseology with 8.33 kHz channel spacing, Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word FR short turns, 101-entry `TTS_RESPELL`, accurate FR `code_switch` tagging, and paired `sample_exchange()` ATCO→Pilot turns; added GPU-batched `fr_quality.asr_batch()`, `scripts/gen_fr_bank.py` (with optional cross-lingual L2 French prompts), and `--lang fr` support in `scripts/ltas_check.py`.
 
 - [x] **Corpus fixes from ASR error analysis (`v1.7.0`)**: split airline telephony (`speed bird`, `aero flot`, `sun express`…), `standby`, untranscribed hesitations (`Utt.hes`), local-language pronunciation of `praha` / `ruzyne` / `brno` / `stefanik`, new `LZIB` (Bratislava) and `YSSY` (Sydney) scenarios with home-base airline mixes.
