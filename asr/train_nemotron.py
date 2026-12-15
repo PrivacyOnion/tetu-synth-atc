@@ -11,6 +11,7 @@ Key points
   (--joint-chunk frames), loss = pure-PyTorch RNN-T (asr/rnnt_loss.py).
 - Targets are tokenised with the ORIGINAL NeMo SentencePiece model (HF tokenizer segments differently).
 - Targets are normalised ATC words (lowercase, no punctuation, numbers spelled) = the evaluation convention.
+- Optional --adv-engine learns to classify the training spec while reversing its gradient into the encoder.
 - Model selection never touches the test sets: dev = a fixed subset of UWB-ATCC *train* split (and/or synth val).
 
 usage:
@@ -45,6 +46,7 @@ CZ_GREET = {'ahoj', 'hoy', 'dobry', 'dobre', 'den', 'vecer', 'hezky', 'diky', 's
 GAIN_DB = tuple(float(x) for x in os.environ.get('TSA_GAIN_DB', '-42,-12').split(','))
 SR = 16000
 QC_MAX_WER = float(os.environ.get('QC_MAX_WER', '0.35'))
+QC_MAX_WER_ACCENT = float(os.environ.get('QC_MAX_WER_ACCENT', '0.6'))   # L1-accented rows: the stock model misreads them more
 
 
 # ----------------------------------------------------------------------------------------------- data
@@ -62,7 +64,8 @@ def read_manifest(spec):
                     except json.JSONDecodeError:      # shard line being written right now
                         continue
                     r['text'] = tsa_relabel(norm(r['text']))
-                    if r.get('qc_wer') is not None and r['qc_wer'] > QC_MAX_WER:   # TTS round-trip failed
+                    qc_max = QC_MAX_WER_ACCENT if r.get('accent') else QC_MAX_WER
+                    if r.get('qc_wer') is not None and r['qc_wer'] > qc_max:   # TTS round-trip failed
                         continue
                     if EN_ONLY and r.get('target_lang', 'en-US') != 'en-US':
                         continue
@@ -90,30 +93,39 @@ class MixDataset(torch.utils.data.IterableDataset):
     """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
-                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15)):
+                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
         self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
         self.seed = seed
         self.p_speed, self.speed = p_speed, speed
+        self.label_engines = label_engines
 
-    def _one(self, rng, chans, src_rows, prev):
+    def _one(self, rng, chans, source, prev, prev_engine):
         for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
             try:
-                return self._one_raw(rng, chans, src_rows, prev)
+                y, r, info = self._one_raw(rng, chans, self.sources[source][0], prev)
             except Exception:
                 continue
+            engine = source
+            if self.label_engines:
+                # radio4 can mix in the previous utterance, which may itself already be mixed.
+                if (not r['text'].strip() or r.get('noise_only') or r.get('role') == 'noise'
+                        or (info and info.get('crosstalk') and prev_engine != source)):
+                    engine = -1
+            return y, r, engine
         raise RuntimeError('20 consecutive unreadable samples')
 
     def _one_raw(self, rng, chans, src_rows, prev):
         r = src_rows[int(rng.integers(len(src_rows)))]
         clean = r.get('clean')
+        info = None
         if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
             y = ptt_clip(_load(clean), rng, self.p_clip)
             st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
             try:
-                y, _ = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
+                y, info = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
             except Exception:
                 y = _load(r['audio_filepath'])
         else:
@@ -123,7 +135,7 @@ class MixDataset(torch.utils.data.IterableDataset):
             import soxr
             f = rng.uniform(*self.speed)
             y = soxr.resample(y, SR * f, SR).astype(np.float32)
-        return set_level(y, rng), r
+        return set_level(y, rng), r, info
 
     def __iter__(self):
         from tsa import radio4 as R4
@@ -134,18 +146,19 @@ class MixDataset(torch.utils.data.IterableDataset):
         wfn = lambda: (lambda v: v / v.sum())(np.array([w if rows else 0.0 for rows, w, _ in self.sources], dtype=np.float64))
         ws = wfn()                         # sources still empty (being generated / transferred) get weight 0
         prev = None
+        prev_engine = -1
         n_out = 0
         while True:
             n_out += 1
             if n_out % 3000 == 0:          # pick up utterances generated since the last read
                 self.sources = [read_manifest(sp) for _, _, sp in self.sources]
                 ws = wfn()
-            rows = self.sources[int(rng.choice(len(self.sources), p=ws))][0]
-            y, r = self._one(rng, chans, rows, prev)
+            source = int(rng.choice(len(self.sources), p=ws))
+            y, r, engine = self._one(rng, chans, source, prev, prev_engine)
             texts, lang = [r['text']], r.get('target_lang', 'en-US')
             if rng.random() < self.p_concat:
                 for _ in range(int(rng.integers(1, 4))):
-                    y2, r2 = self._one(rng, chans, rows, prev)
+                    y2, r2, engine2 = self._one(rng, chans, source, prev, prev_engine)
                     if r2.get('target_lang', 'en-US') != lang:
                         continue
                     gap = np.zeros(int(rng.uniform(0.15, 1.2) * SR), np.float32)
@@ -154,8 +167,14 @@ class MixDataset(torch.utils.data.IterableDataset):
                         break
                     y = np.concatenate([y, gap, y2])
                     texts.append(r2['text'])
+                    if self.label_engines and engine2 != engine:
+                        engine = -1
             prev = y if len(y) < 12 * SR else None
-            yield {'audio': y, 'text': ' '.join(texts), 'lang': lang}
+            item = {'audio': y, 'text': ' '.join(texts), 'lang': lang}
+            if self.label_engines:
+                item['engine'] = engine
+                prev_engine = engine
+            yield item
 
 
 def set_level(y, rng):
@@ -337,9 +356,60 @@ def _sp_file(model_id):
     return _SP[model_id + '#path']
 
 
+def adv_lambda(step, steps, strength, warm):
+    """DANN schedule. A zero warm fraction applies full reversal immediately."""
+    if warm == 0:
+        return strength
+    p = min(1.0, step / (warm * steps))
+    return strength * (2 / (1 + math.exp(-10 * p)) - 1)
+
+
+class GradientReversal(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, scale):
+        ctx.scale = scale
+        return x.view_as(x)
+
+    @staticmethod
+    def backward(ctx, grad):
+        return -ctx.scale * grad, None
+
+
+def masked_mean_std(h, mask):
+    """Pool (B,T,D) in fp32. The centered L2 norm gives population std with finite gradients at zero."""
+    pad = ~mask.bool().unsqueeze(-1)
+    count = mask.sum(1, keepdim=True).float().clamp_min(1)
+    x = h.float().masked_fill(pad, 0)
+    mean = x.sum(1) / count
+    centered = (x - mean.unsqueeze(1)).masked_fill(pad, 0)
+    std = torch.linalg.vector_norm(centered, dim=1) / count.sqrt()
+    return torch.cat((mean, std), dim=-1)
+
+
+class EngineHead(torch.nn.Module):
+    def __init__(self, dim, hidden, n_specs):
+        super().__init__()
+        self.classifier = torch.nn.Sequential(
+            torch.nn.Linear(2 * dim, hidden), torch.nn.ReLU(), torch.nn.Dropout(0.1),
+            torch.nn.Linear(hidden, n_specs))
+
+    def forward(self, h, mask, scale):
+        pooled = masked_mean_std(h, mask)
+        return self.classifier(GradientReversal.apply(pooled, scale))
+
+
+def engine_loss(logits, labels):
+    """Mean CE and detached (CE sum, correct, labelled) for example-weighted interval logging."""
+    count = (labels != -1).sum()
+    total = torch.nn.functional.cross_entropy(logits.float(), labels, ignore_index=-1, reduction='sum')
+    correct = (logits.detach().argmax(-1) == labels).sum()
+    # A mean reduction inside cross_entropy would yield NaN on an all-ignored batch.
+    return total / count.clamp_min(1), torch.stack((total.detach(), correct, count))
+
+
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
               max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), tempo_vary=0.0, spec_fw=20,
-              fastemit=0.0):
+              fastemit=0.0, adv_head=None, adv_scale=0.0, adv_stats=None):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -391,6 +461,18 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     if not keep.any():
         return float('nan'), 0
     loss = losses[keep].sum() / lab_len[keep].sum().float()    # mean_volume (NeMo/Parakeet convention)
+    if adv_head is not None:
+        mask = getattr(enc, 'attention_mask', None)
+        if mask is None:
+            mask = torch.arange(h.shape[1], device=device)[None, :] < T_len[:, None]
+        engines = torch.tensor([b.get('engine', -1) if b['text'].strip() else -1 for b in batch], device=device)
+        engines.masked_fill_(~keep, -1)
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            logits = adv_head(h, mask[:, :h.shape[1]], adv_scale)
+        ce, stats = engine_loss(logits, engines)
+        if adv_stats is not None:
+            adv_stats.copy_(stats)
+        loss = loss + ce  # only the gradient into the encoder is scaled and reversed
     loss.backward()
     return float(loss.detach()), int((~keep).sum())
 
@@ -494,12 +576,21 @@ def main(argv=None):
     ap.add_argument('--speed-min', type=float, default=0.95)
     ap.add_argument('--speed-max', type=float, default=1.15)
     ap.add_argument('--fastemit', type=float, default=0.0, help='FastEmit lambda (label-emission gradient boost)')
+    ap.add_argument('--adv-engine', type=float, default=0.0, metavar='LAMBDA',
+                    help='reverse the TTS spec classifier gradient into the encoder (0 = off)')
+    ap.add_argument('--adv-hidden', type=int, default=256, help='engine classifier hidden width')
+    ap.add_argument('--adv-lr', type=float, default=1e-3, help='engine classifier AdamW base learning rate')
+    ap.add_argument('--adv-warm', type=float, default=0.3, help='fraction of steps to ramp reversal (0 = immediate)')
     ap.add_argument('--spec-fw', type=int, default=20, help='SpecAugment max frequency-mask width (mel bins)')
     ap.add_argument('--ema', type=float, default=0.0, help='EMA decay of the weights (0 = off); dev/best use the EMA')
     ap.add_argument('--dec-freeze-frac', type=float, default=0.0,
                     help='freeze the RNN-T predictor for the last fraction of the steps (run6 autopsy: ILM drift)')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
+    if not math.isfinite(a.adv_engine) or a.adv_engine < 0:
+        ap.error('--adv-engine must be finite and nonnegative')
+    if a.adv_engine and not 0 <= a.adv_warm <= 1:
+        ap.error('--adv-warm must be between 0 and 1')
 
     from transformers import AutoModelForRNNT, AutoProcessor
     os.makedirs(a.out, exist_ok=True)
@@ -573,13 +664,24 @@ def main(argv=None):
                 torch.optim.AdamW([g for g in ag if g['params']], lr=a.lr, betas=(0.9, 0.98), fused=True)]
     else:
         opts = [torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)]
+    # Both optimizer layouts end in AdamW. Keep the head outside model and the EMA parameter list.
+    specs = a.train.split(',')
+    adv_head = adv_stats = None
+    clip_params = params
+    if a.adv_engine:
+        adv_head = EngineHead(model.joint.head.in_features, a.adv_hidden, len(specs)).to(device)
+        head_params = list(adv_head.parameters())
+        opts[-1].add_param_group(dict(params=head_params, lr=a.adv_lr, weight_decay=a.wd))
+        clip_params = params + head_params
+        adv_totals = torch.zeros(3, device=device)
+        adv_stats = torch.empty_like(adv_totals)
     scheds = [torch.optim.lr_scheduler.LambdaLR(o, lr_fn) for o in opts]
 
-    sources = [read_manifest(s) for s in a.train.split(',')]
-    for (rows, w, _), s in zip(sources, a.train.split(',')):
+    sources = [read_manifest(s) for s in specs]
+    for (rows, w, _), s in zip(sources, specs):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
-                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max))
+                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None)
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
@@ -616,10 +718,12 @@ def main(argv=None):
             print(f'decoder frozen from step {step}', flush=True)
         batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
+        scale = adv_lambda(step, a.steps, a.adv_engine, a.adv_warm) if adv_head is not None else 0.0
         try:
-            loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
-                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max), tempo_vary=a.tempo_vary,
-                                    spec_fw=a.spec_fw, fastemit=a.fastemit)
+            loss, n_bad = rnnt_step(
+                model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
+                p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max), tempo_vary=a.tempo_vary,
+                spec_fw=a.spec_fw, fastemit=a.fastemit, adv_head=adv_head, adv_scale=scale, adv_stats=adv_stats)
             dropped += n_bad
         except torch.OutOfMemoryError:
             for o in opts:
@@ -627,7 +731,7 @@ def main(argv=None):
             torch.cuda.empty_cache()
             print(f'OOM at step {step} (B={len(batch)}, maxdur={max(len(b["audio"]) for b in batch) / SR:.1f}s) - skipped', flush=True)
             continue
-        gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+        gn = torch.nn.utils.clip_grad_norm_(clip_params, 1.0)
         if not math.isfinite(loss) or not torch.isfinite(gn):
             for o in opts:
                 o.zero_grad(set_to_none=True)
@@ -641,12 +745,19 @@ def main(argv=None):
             with torch.no_grad():
                 torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - dcy)
         run_loss.append(loss)
+        if adv_stats is not None:
+            adv_totals += adv_stats
         sec_seen += sum(len(b['audio']) for b in batch) / SR
         if step % a.log_every == 0:
             el = time.time() - t0
             msg = {'step': step, 'loss': round(float(np.mean(run_loss)), 4), 'gn': round(float(gn), 2),
                    'lr': scheds[-1].get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),
                    'mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 1), 'dropped': dropped}
+            if adv_head is not None:
+                total, correct, count = adv_totals.tolist()
+                msg.update(adv_loss=round(total / count, 4) if count else 0.0,
+                           adv_acc=round(correct / count, 4) if count else None, lambda_p=round(scale, 6))
+                adv_totals.zero_()
             print(json.dumps(msg), flush=True)
             log.write(json.dumps(msg) + '\n')
             log.flush()
