@@ -311,6 +311,9 @@ def main(argv=None):
     ap.add_argument('--dev-uwb-train', type=int, default=400)
     ap.add_argument('--eval-every', type=int, default=1000)
     ap.add_argument('--log-every', type=int, default=50)
+    ap.add_argument('--opt', choices=['adamw', 'muon'], default='muon')
+    ap.add_argument('--muon-lr-mult', type=float, default=1.0)
+    ap.add_argument('--dev-at-start', action='store_true')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
 
@@ -330,9 +333,24 @@ def main(argv=None):
                 p.requires_grad_(False)
     params = [p for p in model.parameters() if p.requires_grad]
     print(f'trainable params: {sum(p.numel() for p in params) / 1e6:.1f}M', flush=True)
-    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / a.warmup) * (
-        0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0, s - a.warmup) / max(1, a.steps - a.warmup))))))
+    lr_fn = lambda s: min(1.0, (s + 1) / a.warmup) * (
+        0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0, s - a.warmup) / max(1, a.steps - a.warmup)))))
+    if a.opt == 'muon':
+        # Muon (orthogonalised momentum) on the encoder's hidden 2-D matrices (attention/FFN/projections);
+        # AdamW on everything else (conv front-end, norms, biases, positional terms, LSTM predictor, joint, prompt).
+        # adjust_lr_fn='match_rms_adamw' scales Muon updates to AdamW RMS, so both share one lr schedule.
+        named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+        is_muon = lambda n, p: (p.ndim == 2 and n.startswith('encoder.') and 'subsampling' not in n
+                                and 'pos' not in n and 'bias' not in n and min(p.shape) >= 64)
+        mu = [p for n, p in named if is_muon(n, p)]
+        ad = [p for n, p in named if not is_muon(n, p)]
+        print(f'muon params {sum(p.numel() for p in mu) / 1e6:.1f}M, adamw params {sum(p.numel() for p in ad) / 1e6:.1f}M', flush=True)
+        opts = [torch.optim.Muon(mu, lr=a.lr * a.muon_lr_mult, weight_decay=a.wd, momentum=0.95, nesterov=True,
+                                 adjust_lr_fn='match_rms_adamw'),
+                torch.optim.AdamW(ad, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)]
+    else:
+        opts = [torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)]
+    scheds = [torch.optim.lr_scheduler.LambdaLR(o, lr_fn) for o in opts]
 
     sources = [read_manifest(s) for s in a.train.split(',')]
     for (rows, w, _), s in zip(sources, a.train.split(',')):
@@ -344,7 +362,7 @@ def main(argv=None):
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
     bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')
     dropped = 0
-    if dev:
+    if dev and a.dev_at_start:
         d0 = dev_eval(model, processor, dev)
         print(f'[dev step 0] {d0}', flush=True)
         log.write(json.dumps({'step': 0, 'dev': d0}) + '\n')
@@ -358,23 +376,26 @@ def main(argv=None):
             loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log)
             dropped += n_bad
         except torch.OutOfMemoryError:
-            opt.zero_grad(set_to_none=True)
+            for o in opts:
+                o.zero_grad(set_to_none=True)
             torch.cuda.empty_cache()
             print(f'OOM at step {step} (B={len(batch)}, maxdur={max(len(b["audio"]) for b in batch) / SR:.1f}s) - skipped', flush=True)
             continue
         gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
         if not math.isfinite(loss) or not torch.isfinite(gn):
-            opt.zero_grad(set_to_none=True)
+            for o in opts:
+                o.zero_grad(set_to_none=True)
             continue
-        opt.step()
-        sched.step()
-        opt.zero_grad(set_to_none=True)
+        for o, sc in zip(opts, scheds):
+            o.step()
+            sc.step()
+            o.zero_grad(set_to_none=True)
         run_loss.append(loss)
         sec_seen += sum(len(b['audio']) for b in batch) / SR
         if step % a.log_every == 0:
             el = time.time() - t0
             msg = {'step': step, 'loss': round(float(np.mean(run_loss)), 4), 'gn': round(float(gn), 2),
-                   'lr': sched.get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),
+                   'lr': scheds[-1].get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),
                    'mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 1), 'dropped': dropped}
             print(json.dumps(msg), flush=True)
             log.write(json.dumps(msg) + '\n')
