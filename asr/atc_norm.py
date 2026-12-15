@@ -32,7 +32,7 @@ SPELLFIX = {
     'approching': 'approaching', 'internatinal': 'international', 'restrctions': 'restrictions',
     'avaliable': 'available', 'avialable': 'available', 'singapure': 'singapore', 'sinagapore': 'singapore',
     'singapoore': 'singapore', 'singapoor': 'singapore', 'chamrock': 'shamrock', 'maintaning': 'maintaining',
-    'passinf': 'passing', 'cimbing': 'climbing', 'ligher': 'higher', 'mintues': 'minutes', 'evning': 'evening',
+    'passinf': 'passing', 'cimbing': 'climbing', 'ligher': 'lighter', 'mintues': 'minutes', 'evning': 'evening',
     'corection': 'correction', 'afetrnoon': 'afternoon', 'iberaia': 'iberia', 'malaisian': 'malaysian',
     'turbolence': 'turbulence', 'comming': 'coming', 'izrael': 'israel',
 }
