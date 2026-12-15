@@ -329,7 +329,8 @@ def _sp_file(model_id):
 
 
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
-              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), spec_fw=20):
+              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), spec_fw=20,
+              fastemit=0.0):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -365,6 +366,11 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     t_chunk = max(1, min(joint_chunk, int(1.2e9 / (len(batch) * (U + 1) * V * 6))))
     with torch.autocast('cuda', dtype=torch.bfloat16):
         blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h, g, lab, blank, t_chunk=t_chunk)
+    if fastemit > 0:
+        # FastEmit (Yu et al. 2021): same loss value, label-emission gradients scaled by (1 + lambda). Trained on always-
+        # intelligible synthetic audio, the low-latency model learns to emit only when sure and deletes words on real
+        # radio (run14: empty outputs at 80 ms 27 -> 39 / 800 while synthetic WER kept improving).
+        emit_lp = emit_lp * (1 + fastemit) - emit_lp.detach() * fastemit
     losses = rnnt_loss_from_log_probs(blank_lp, emit_lp, T_len, lab_len)
     per_tok = losses.detach() / lab_len.float()
     keep = per_tok < max_tok_loss                            # drop broken samples (e.g. PTT cut swallowed the words)
@@ -477,6 +483,7 @@ def main(argv=None):
     ap.add_argument('--p-speed', type=float, default=0.5)
     ap.add_argument('--speed-min', type=float, default=0.95)
     ap.add_argument('--speed-max', type=float, default=1.15)
+    ap.add_argument('--fastemit', type=float, default=0.0, help='FastEmit lambda (label-emission gradient boost)')
     ap.add_argument('--spec-fw', type=int, default=20, help='SpecAugment max frequency-mask width (mel bins)')
     ap.add_argument('--ema', type=float, default=0.0, help='EMA decay of the weights (0 = off); dev/best use the EMA')
     ap.add_argument('--dec-freeze-frac', type=float, default=0.0,
@@ -602,7 +609,7 @@ def main(argv=None):
         try:
             loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
                                     p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max),
-                                    spec_fw=a.spec_fw)
+                                    spec_fw=a.spec_fw, fastemit=a.fastemit)
             dropped += n_bad
         except torch.OutOfMemoryError:
             for o in opts:
