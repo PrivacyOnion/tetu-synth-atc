@@ -162,7 +162,7 @@ def spec_augment(feats, rng, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
 
 
 def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, specaug=True):
-    from rnnt_loss import rnnt_loss
+    from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     tok = processor.tokenizer
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -189,22 +189,13 @@ def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, sp
         g = model.decoder(dec_in)                               # (B, U+1, D)
     if T_len is None:  # fall back to subsampling arithmetic
         T_len = torch.ceil(att.sum(-1).float() / (att.shape[1] / h.shape[1])).long().clamp(max=h.shape[1])
-    h_d = h.detach().requires_grad_(True)
-    g_d = g.detach().requires_grad_(True)
-    total, n_tok = 0.0, float(lab_len.sum())
-    for s in range(0, len(batch), joint_chunk):
-        e = slice(s, s + joint_chunk)
-        Tm, Um = int(T_len[e].max()), int(lab_len[e].max())
-        with torch.autocast('cuda', dtype=torch.bfloat16):
-            logits = model.joint(encoder_hidden_states=h_d[e, :Tm, None, :],
-                                 decoder_hidden_states=g_d[e, None, :Um + 1, :])
-        losses = rnnt_loss(logits, lab[e, :Um], T_len[e], lab_len[e], blank=blank)
-        loss = losses.sum() / n_tok                         # mean_volume over the whole batch
-        loss.backward()
-        total += float(loss)
-        del logits, losses, loss
-    torch.autograd.backward([h, g], [h_d.grad, g_d.grad])
-    return total
+    h = h[:, :int(T_len.max())]
+    with torch.autocast('cuda', dtype=torch.bfloat16):
+        blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h, g, lab, blank, t_chunk=joint_chunk)
+    losses = rnnt_loss_from_log_probs(blank_lp, emit_lp, T_len, lab_len)
+    loss = losses.sum() / lab_len.sum().float()                # mean_volume (NeMo/Parakeet convention)
+    loss.backward()
+    return float(loss.detach())
 
 
 # ---------------------------------------------------------------------------------------------- dev
@@ -249,7 +240,7 @@ def main(argv=None):
     ap.add_argument('--warmup', type=int, default=500)
     ap.add_argument('--wd', type=float, default=1e-3)
     ap.add_argument('--batch-sec', type=float, default=240.0, help='padded audio seconds per optimizer step')
-    ap.add_argument('--joint-chunk', type=int, default=4)
+    ap.add_argument('--joint-chunk', type=int, default=24, help='encoder frames per checkpointed joint slice')
     ap.add_argument('--p-fly', type=float, default=0.5)
     ap.add_argument('--p-concat', type=float, default=0.25)
     ap.add_argument('--max-dur', type=float, default=20.0)
@@ -257,6 +248,7 @@ def main(argv=None):
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
     ap.add_argument('--dev-uwb-train', type=int, default=400)
     ap.add_argument('--eval-every', type=int, default=1000)
+    ap.add_argument('--log-every', type=int, default=50)
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
 
@@ -312,7 +304,7 @@ def main(argv=None):
         opt.zero_grad(set_to_none=True)
         run_loss.append(loss)
         sec_seen += sum(len(b['audio']) for b in batch) / SR
-        if step % 50 == 0:
+        if step % a.log_every == 0:
             el = time.time() - t0
             msg = {'step': step, 'loss': round(float(np.mean(run_loss)), 4), 'gn': round(float(gn), 2),
                    'lr': sched.get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),

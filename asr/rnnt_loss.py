@@ -21,9 +21,32 @@ def rnnt_log_probs(logits, labels, blank):
     return blank_lp, emit_lp
 
 
+def chunked_joint_log_probs(joint, enc, dec, labels, blank, t_chunk=24):
+    """Memory-lean joint: (B,T,D) x (B,U+1,D) -> (blank_lp (B,T,U+1), emit_lp (B,T,U)).
+
+    The (B, t, U+1, V) logits only ever exist for one time slice; each slice is gradient-checkpointed, so
+    backward recomputes it instead of storing V-sized activations for the whole utterance."""
+    from torch.utils.checkpoint import checkpoint
+
+    def piece(e):
+        logits = joint(encoder_hidden_states=e[:, :, None, :], decoder_hidden_states=dec[:, None, :, :])
+        return rnnt_log_probs(logits, labels, blank)
+
+    bl, em = [], []
+    for t0 in range(0, enc.shape[1], t_chunk):
+        b, m = checkpoint(piece, enc[:, t0:t0 + t_chunk], use_reentrant=False)
+        bl.append(b)
+        em.append(m)
+    return torch.cat(bl, 1), torch.cat(em, 1)
+
+
 def rnnt_loss(logits, labels, logit_lengths, label_lengths, blank, reduction='none'):
     """Same contract as torchaudio.functional.rnnt_loss(reduction=...) with fused log-softmax."""
     blank_lp, emit_lp = rnnt_log_probs(logits, labels.long(), blank)
+    return rnnt_loss_from_log_probs(blank_lp, emit_lp, logit_lengths, label_lengths, reduction)
+
+
+def rnnt_loss_from_log_probs(blank_lp, emit_lp, logit_lengths, label_lengths, reduction='none'):
     B, T, U1 = blank_lp.shape
     neg_inf = torch.finfo(torch.float32).min / 4
     zero = emit_lp.new_zeros(B, 1)
@@ -32,7 +55,7 @@ def rnnt_loss(logits, labels, logit_lengths, label_lengths, blank, reduction='no
     t_last = (logit_lengths.long() - 1).clamp(min=0)
     u_last = label_lengths.long()
     final = alpha.new_full((B,), neg_inf)
-    rows = torch.arange(B, device=logits.device)
+    rows = torch.arange(B, device=blank_lp.device)
     hit = t_last == 0
     if hit.any():
         final = torch.where(hit, alpha[rows, u_last] + blank_lp[rows, 0, u_last], final)
@@ -71,3 +94,15 @@ if __name__ == '__main__':   # tiny correctness check against torchaudio (when a
         print('max |dloss|', float((ours - ref).abs().max()), ' max |dgrad|', float((g1 - g2).abs().max()))
     except ImportError:
         pass
+    # chunked joint == full joint (values and gradients)
+    D = 8
+    joint_lin = torch.nn.Linear(D, V)
+    jf = lambda encoder_hidden_states, decoder_hidden_states: joint_lin(torch.relu(encoder_hidden_states + decoder_hidden_states))
+    enc = torch.randn(B, T, D, requires_grad=True)
+    dec = torch.randn(B, U + 1, D, requires_grad=True)
+    full = rnnt_loss(jf(enc[:, :, None], dec[:, None]), labels, tl, ul, blank=0).sum()
+    ga = torch.autograd.grad(full, [enc, dec])
+    bl, em = chunked_joint_log_probs(jf, enc, dec, labels, 0, t_chunk=3)
+    ch = rnnt_loss_from_log_probs(bl, em, tl, ul).sum()
+    gb = torch.autograd.grad(ch, [enc, dec])
+    print('chunked: |dloss|', float((full - ch).abs()), '|dgrad|', max(float((a - b).abs().max()) for a, b in zip(ga, gb)))
