@@ -110,8 +110,18 @@ AIRLINES = [  # (telephony as spoken, home, weight)  home: fr = French speaking 
     ('uzbek', 'uz', 0), ('azerbaijan', 'az', 0), ('georgian', 'ge', 0), ('armenia', 'am', 0), ('bulgaria', 'bg', 0),
     ('adria', 'si', 0), ('montenegro', 'me', 0), ('nordic', 'ee', 0), ('estonian', 'ee', 0),
     ('enter', 'pl', 0), ('air explore', 'sk', 0), ('silver arrows', 'cz', 0), ('blue bird', 'cz', 0),
+    # v1.9 more telephony heard in European airspace (small global weight) + names seen in UWB-ATCC train refs
+    ('contract', 'be', 0.4), ('fraction', 'pt', 0.3), ('tom jet', 'uk', 0.3), ('cargolux', 'lu', 0.3),
+    ('giant', 'us', 0.15), ('connie', 'us', 0.1), ('saudia', 'sa', 0.3), ('egyptair', 'eg', 0.3),
+    ('jordanian', 'jo', 0.2), ('ethiopian', 'et', 0.2), ('kenya', 'ke', 0.1), ('air india', 'in', 0.2),
+    ('japan air', 'jp', 0.1), ('all nippon', 'jp', 0.1), ('korean air', 'kr', 0.15), ('china eastern', 'cn', 0.15),
+    ('china southern', 'cn', 0.15), ('hainan', 'cn', 0.1), ('eva', 'tw', 0.1), ('air malta', 'mt', 0.2),
+    ('cyprus', 'cy', 0.1), ('wind rose', 'ua', 0.1), ('arabia', 'ae', 0.15), ('sky dubai', 'ae', 0.2),
+    ('kuwaiti', 'kw', 0.1), ('iran air', 'ir', 0.1), ('nouvelair', 'tn', 0.2), ('air nostrum', 'es', 0.15),
+    ('beair', 'ch', 0.2), ('viking', 'dk', 0.15), ('quality', 'eu', 0), ('navigator', 'eu', 0),
+    ('bluefin', 'eu', 0), ('majestic', 'uk', 0), ('black sea', 'ua', 0), ('opera', 'eu', 0),
 ]
-TEL_TTS = {'ups': 'U P S', 'csa': 'C S A', 'klm': 'K L M'}   # telephony spelled out by the speaker
+TEL_TTS = {'ups': 'U P S', 'csa': 'C S A', 'klm': 'K L M', 'eva': 'E V A', 'beair': 'bee air'}   # telephony spelled out by the speaker
 REG_PREFIX = {
     'fr': ['f'], 'ch': ['h b'], 'cz': ['o k'], 'de': ['d'], 'uk': ['g'], 'be': ['o o'], 'it': ['i'],
     'at': ['o e'], 'pl': ['s p'], 'nl': ['p h'], 'es': ['e c'], 'lu': ['l x'], 'se': ['s e'], 'dk': ['o y'],
@@ -204,7 +214,11 @@ SCENARIOS = [
                    ('nordic', 0.2), ('estonian', 0.2), ('enter', 0.3), ('air explore', 0.3), ('silver arrows', 0.2),
                    ('blue bird', 0.2), ('el al', 1), ('thai', 0.6), ('finnair', 0.8), ('scandinavian', 1), ('sun express', 0.6),
                    ('condor', 0.8), ('euro wings', 1), ('air baltic', 1), ('tarom', 0.5), ('croatia', 0.4), ('israir', 0.3),
-                   ('singapore', 0.4), ('fedex', 0.6), ('delta', 0.4), ('united', 0.4), ('etihad', 0.5), ('aegean', 0.4)],
+                   ('singapore', 0.4), ('fedex', 0.6), ('delta', 0.4), ('united', 0.4), ('etihad', 0.5), ('aegean', 0.4),
+                   ('contract', 0.8), ('fraction', 0.5), ('tom jet', 0.4), ('cargolux', 0.4), ('saudia', 0.3),
+                   ('egyptair', 0.3), ('sky dubai', 0.4), ('beair', 0.5), ('viking', 0.3), ('quality', 0.5),
+                   ('navigator', 0.2), ('bluefin', 0.2), ('majestic', 0.2), ('black sea', 0.2), ('opera', 0.2),
+                   ('connie', 0.2), ('giant', 0.2), ('korean air', 0.2), ('china eastern', 0.2), ('air india', 0.2)],
          ),
     dict(name='LZIB', country='sk', fr=0.0, swiss=False, w=4,
          fac={'twr': ('stefanik tower', ''), 'gnd': ('stefanik ground', ''), 'app': ('bratislava approach', ''), 'ctl': ('bratislava control', '')},
@@ -462,6 +476,8 @@ SCENARIOS = [
          ),
 ]
 
+# probability of a minimal callsign-centred turn in English (raise it to build a short-clip corpus)
+P_SHORT = float(os.environ.get('TSA_P_SHORT', '0.06'))
 # optional per-scenario weight multipliers for English generation, e.g. TSA_SCEN_BOOST="LKAA:4,LKPR:2"
 SCEN_BOOST = {k: float(v) for k, v in (x.split(':') for x in os.environ.get('TSA_SCEN_BOOST', '').split(',') if ':' in x)}
 
@@ -852,6 +868,8 @@ class Gen:
         r = self.r
         fr = lang == 'fr'
         loc = _LOC_GREET.get(sc['country'], 'en')
+        if lang == 'en' and r.random() < P_SHORT:
+            return self._minimal(u, sc, cs, role)
         if lang == 'en' and r.random() < (0.8 if sc.get('acc') else 0.1):
             return self._enroute(u, sc, cs, role)
         opts = ['climb', 'descend', 'heading', 'direct', 'contact', 'land', 'takeoff', 'lineup', 'taxi', 'squawk',
@@ -1018,6 +1036,37 @@ class Gen:
                 u.brk()
                 self._instruction(u, r.choice(extra_kinds), sc, lang, swiss, readback=False)
         return kind
+
+    # ------------------------------------------------------------ minimal turns (0.5-2 s), English only
+    def _minimal(self, u, sc, cs, role):
+        """Callsign-centred 1-4 word transmissions, the shortest and hardest clips on real frequencies."""
+        r = self.r
+        C = lambda: self._cs(u, cs, 'en')
+        P = lambda *o: r.choice(o)
+        fac = sc['fac'].get('ctl', sc['fac']['twr'])[0]
+        if role == 'atco':
+            c = P('cs', 'cs_ack', 'cs_ack', 'cs_q', 'fac')
+            if c == 'cs':
+                C()
+            elif c == 'cs_ack':
+                C(); u.brk().w(P('roger', 'correct', 'go ahead', 'radar contact', 'identified', 'thank you', 'bye bye',
+                                  'good day', 'standby', 'affirm', 'negative', 'check', 'thanks'))
+            elif c == 'cs_q':
+                C(); u.brk().w(P('say again', 'say again callsign', 'confirm', 'how do you read', 'radio check'))
+            else:
+                C(); u.brk().extend(Utt('en').w(fac).toks)
+            return 'minimal_atco'
+        c = P('cs', 'ack_cs', 'ack_cs', 'fac_cs', 'cs_ack')
+        if c == 'cs':
+            C()
+        elif c == 'ack_cs':
+            u.w(P('roger', 'wilco', 'roger thank you', 'thank you', 'thanks', 'copied', 'affirm', 'negative', 'standby',
+                  'good day', 'bye bye', 'will do', 'with you', 'say again')).brk(); C()
+        elif c == 'fac_cs':
+            u.extend(Utt('en').w(fac).toks).w(P('', '', 'hello', 'good morning', 'good day')).brk(); C()
+        else:
+            C(); u.brk().w(P('roger', 'wilco', 'with you', 'standing by', 'ready', 'go ahead'))
+        return 'minimal_pilot'
 
     # ------------------------------------------------------------ en-route (ACC) radiotelephony, English only
     def _enroute(self, u, sc, cs, role):

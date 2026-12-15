@@ -174,7 +174,13 @@ HOME_ACC = {'fr': [('fr', 85), ('native', 15)], 'ch': [('fr', 45), ('de', 40), (
             'cn': [('l2:zh', 90), ('native', 10)], 'tw': [('l2:zh', 90), ('native', 10)], 'kr': [('l2:zh', 40), ('native', 60)],
             'vn': [('vi', 80), ('l2:zh', 10), ('native', 10)], 'my': [('native', 40), ('l2:zh', 30), ('hi', 30)],
             'pk': [('hi', 50), ('l2:hi', 40), ('native', 10)], 'om': [('ar', 30), ('l2:ar', 30), ('hi', 20), ('native', 20)],
-            'bh': [('ar', 35), ('l2:ar', 35), ('native', 30)]}
+            'bh': [('ar', 35), ('l2:ar', 35), ('native', 30)],
+            # v1.9 telephony homes
+            'sa': [('ar', 40), ('l2:ar', 30), ('native', 30)], 'eg': [('ar', 50), ('l2:ar', 30), ('native', 20)],
+            'jo': [('ar', 50), ('l2:ar', 30), ('native', 20)], 'kw': [('ar', 40), ('l2:ar', 30), ('native', 30)],
+            'ir': [('l2:ar', 50), ('native', 50)], 'et': [('native', 60), ('l2:ar', 20), ('fr', 20)],
+            'ke': [('native', 100)], 'in': [('hi', 50), ('l2:hi', 40), ('native', 10)], 'jp': [('native', 60), ('l2:zh', 40)],
+            'mt': [('native', 50), ('it', 50)], 'cy': [('el', 70), ('native', 30)]}
 ATCO_ACC = {
     'LK': [('cs', 75), ('sk', 10), ('native', 10), ('pl', 5)],
     'LZ': [('sk', 70), ('cs', 15), ('hu', 5), ('native', 10)],

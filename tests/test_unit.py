@@ -160,7 +160,7 @@ def test_all_scenarios_and_airlines_integrity():
         assert 'twr' in s['fac'], f"Missing twr facility for {s['name']}"
         for w in s['wpt']:
             assert w == w.lower(), f"Uppercase waypoint {w} in {s['name']}"
-    assert len(T.AIRLINES) == 140
+    assert len(T.AIRLINES) == 176
     assert len({a for a, _, _ in T.AIRLINES}) == len(T.AIRLINES)
     tels = {a for a, _, _ in T.AIRLINES}
     for s in T.SCENARIOS:          # home-base airline mixes must reference known telephony designators
@@ -183,6 +183,20 @@ def test_enroute_phraseology():
         assert all(t[1] in ('en', 'cs', 'sk') for t in u.toks if t[0]), u.toks
         kinds.add(kind)
     assert len(kinds) >= 15
+
+
+def test_minimal_turns_short_and_callsign_centred():
+    from tsa import atc_text as T
+
+    sc = next(s for s in T.SCENARIOS if s['name'] == 'LKAA')
+    for i in range(200):
+        g = T.Gen(f'min-{i}')
+        cs = g.callsign(sc, 'any')
+        u = T.Utt('en')
+        kind = g._minimal(u, sc, cs, 'atco' if i % 2 else 'pilot')
+        txt = u.transcript()
+        assert kind.startswith('minimal_') and cs['text'].split()[0] in txt
+        assert len(txt.split()) <= len(cs['text'].split()) + 6, txt
 
 
 def test_radio4_extreme_inputs_safe():

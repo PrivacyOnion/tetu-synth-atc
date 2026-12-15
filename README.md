@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Version-v1.8.0-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.9.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models. The `asr-nemotron` branch uses it to train a **streaming ASR on 100 % synthetic speech** (see [Streaming ASR](#streaming-asr-trained-on-100-synthetic-speech-asr-nemotron-branch-work-in-progress)).
@@ -29,7 +29,7 @@ flowchart LR
 
 1. **Deterministic Bilingual Phraseology (`tsa/atc_text.py`, `tsa/fr_gen.py`)**
    - **50 real scenarios** (French-speaking airports, European/UK hubs, Praha/Brno/Bratislava, Sydney and the Praha ACC en-route sector) with authentic runways, **591 real ICAO waypoints/VORs** plus procedural 5-letter fixes, authentic ATC units, en-route phraseology, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`, including **8.33 kHz** European channel spacing).
-   - **140 airline telephony designators** (scenario-specific traffic mixes), General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word short turns, paired coherent exchanges (`sample_exchange()`), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
+   - **176 airline telephony designators** (scenario-specific traffic mixes), General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word short turns, paired coherent exchanges (`sample_exchange()`), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
    - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 101 French pronunciation respellings (`TTS_RESPELL`).
    - Automated domain audits (`scripts/audit_text_fr.py`, `scripts/audit_text_en.py`) validating invariants across thousands of generated EN/FR utterances (`--strict` CI exit code).
@@ -317,6 +317,7 @@ All paths default relative to the repository root and can be overridden via `TSA
 | `TSA_OUT_DIR` | `./output` | Production output directory |
 | `CB_DEVICE` | auto (`cuda`/`cpu`) | Device override for `scripts/cb_batch.py` |
 | `CB_THREADS` | `2` | CPU thread cap for Chatterbox |
+| `TSA_P_SHORT` | `0.06` | Probability of a minimal callsign-centred English turn |
 | `TSA_SCEN_BOOST` | – | English scenario weight multipliers, e.g. `LKAA:2,LKPR:1.3` |
 | `TSA_EN_ONLY` | `0` | `1` = drop non-English rows in `asr/train_nemotron.py` |
 | `TSA_GAIN_DB` | `-42,-12` | Random active-speech RMS range (dBFS) during ASR training |
@@ -337,6 +338,7 @@ All paths default relative to the repository root and can be overridden via `TSA
 ## Known Limitations & Roadmap
 
 ### Changelog
+- **v1.9.0** – 36 more telephony designators heard in European airspace (`contract`, `fraction`, `tom jet`, `cargolux`…), minimal callsign-centred turns (`TSA_P_SHORT`), English sector names in LKAA hand-offs, Czech greetings kept rare.
 - **v1.8.0** – Praha ACC en-route sector (`LKAA`) and en-route phraseology, 49 new telephony designators, `TSA_SCEN_BOOST`, OmniVoice voice engine, `asr/` streaming-ASR toolkit.
 - **v1.7.0** – fixes from ASR error analysis: split telephony (`speed bird`, `aero flot`…), `standby`, untranscribed hesitations, local pronunciation of `praha`/`ruzyne`/`brno`/`stefanik`, `LZIB` and `YSSY` scenarios.
 - **v1.6.0** – lossy streaming codecs, early PTT cut-offs, squelch chatter, real 2-voice co-channel crosstalk, noise-only negative clips; Mach speeds, gusts, climb rates, disfluencies, paired ATCO→pilot exchanges; GPU-batched French QC.

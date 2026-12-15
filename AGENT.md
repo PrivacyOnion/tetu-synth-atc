@@ -23,7 +23,7 @@
 
 ## Architecture Map
 1. **Phraseology**
-   - `tsa/atc_text.py`: English ICAO grammar, 50 scenarios (francophone airports, European/UK hubs, Praha/Brno/Bratislava, Sydney, Praha ACC en-route `LKAA`), 591 real waypoints + procedural fixes, 140 telephony designators with per-scenario traffic mixes, `Gen._enroute` (level constraints, requested levels, own navigation, hand-offs, ride reports, courtesy talk), `Utt.hes()` (spoken, untranscribed hesitations), `LOCAL_TTS` (local pronunciation of `praha`, `ruzyne`…), `TSA_SCEN_BOOST`, `GREET_RATE`.
+   - `tsa/atc_text.py`: English ICAO grammar, 50 scenarios (francophone airports, European/UK hubs, Praha/Brno/Bratislava, Sydney, Praha ACC en-route `LKAA`), 591 real waypoints + procedural fixes, 176 telephony designators with per-scenario traffic mixes, `Gen._enroute` (level constraints, requested levels, own navigation, hand-offs, ride reports, courtesy talk), `Utt.hes()` (spoken, untranscribed hesitations), `Gen._minimal` (1–4 word callsign-centred turns, `TSA_P_SHORT`), `LOCAL_TTS` (local pronunciation of `praha`, `ruzyne`…), `TSA_SCEN_BOOST`, `GREET_RATE`.
    - `tsa/fr_gen.py`: French ATC (SERA.14035 numbers, Swiss *septante/nonante/huitante*, `TTS_RESPELL`, short turns, `code_switch` tagging).
    - `scripts/audit_text_en.py`, `scripts/audit_text_fr.py`: invariant checks (`--strict` exits 1).
 2. **Voices**
@@ -47,7 +47,7 @@
 - **Data**: English only (`TSA_EN_ONLY=1`); drop rows with `qc_wer > QC_MAX_WER`; drop English rows whose label carries Czech courtesy words (real transcripts omit them); push-to-talk onset clipping (`--p-clip`), random input level (`TSA_GAIN_DB`).
 - The Nemotron front-end has no feature normalisation, but measured WER is insensitive to input level on real UWB (raw vs peak-normalised: 35.5 % vs 35.6 %).
 
-## Current State (`v1.8.0`)
+## Current State (`v1.9.0`)
 - **Channel calibration (140 EN voices × 2 draws vs 300 real clips)**: LTAS error 0.45 dB (ATCO2) / 0.96 dB (UWB); neutral-listener WER 79.0 % vs 79.5 % real (ATCO2), 79.6 % vs 80.6 % (UWB); `wild` 75.3 %.
 - **Streaming ASR, best checkpoint (run5), real test sets, WER at 560 ms / 80 ms**: ATCO2 26.6 % / 30.4 %, UWB-ATCC 38.6 % / 43.5 %, ATCOSIM 13.1 % / 14.4 % (zero-shot base: 74.2 %, 81.7 %, 42.4 % at 560 ms). Callsign F1: 52.4 / 50.4 / 86.5.
 - Training data of that checkpoint: ~86 h Piper (TSA v1.7/v1.8 text) + ~19 h OmniVoice (designed and L1-cloned voices), all through on-the-fly `radio4`.
