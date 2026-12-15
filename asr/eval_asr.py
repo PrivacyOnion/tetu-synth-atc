@@ -98,10 +98,15 @@ def main(argv=None):
     ap.add_argument('--language', default='en-US')
     ap.add_argument('--max-samples', type=int, default=0)
     ap.add_argument('--batch-size', type=int, default=16)
+    ap.add_argument('--blank-bias', type=float, default=0.0, help='added to the blank logit at decoding')
     ap.add_argument('--out', default=None)
     args = ap.parse_args(argv)
 
     model, processor = load_model(args.model)
+    if args.blank_bias:   # < 0 favours emitting: fewer empty outputs / deletions on short clips (run6 autopsy: -0.5)
+        import torch
+        with torch.no_grad():
+            model.joint.head.bias[model.config.blank_token_id] += args.blank_bias
     res = {'model': args.model, 'language': args.language, 'results': {}}
     data = {c: load_corpus(c, args.max_samples) for c in args.corpora.split(',')}
     for la in [int(x) for x in args.lookahead.split(',')]:

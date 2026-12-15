@@ -140,7 +140,7 @@ STYLES = {
                 cnr_pilot=(16, 44), cnr_atco=(22, 50), sdr=0.0, if_narrow=(4000, 7000), tx_hp=(300, 450), room_snr=(16, 32), presence=0.3,
                 mid=(1.0, 800, 1400, 3, 6), room_slope=(-7, -4), rx_lf=0.7, rumble=(0.002, 0.015), cshift=0.8, alaw=0.6,
                 tx_lp=(4500, 6000), rx_lp_narrow=(3600, 4200), couple_hz=((0.6, 1.0, 20), (40, 120)), rx_lp=False,
-                peak_norm=0.0, rms=(-31.5, 3.8), sr8k=1.0, hum=(0.0, -40, -30), bad=0.2, bad_cnr=(8, 16), bad_drive=(1.6, 2.6),
+                peak_norm=0.0, rms=(-31.5, 3.8), sr8k=1.0, hum=(0.0, -40, -30), bad=0.3, bad_cnr=(5, 15), bad_drive=(1.6, 2.6),
                 scene_shift=-3.0, drive_mul=1.5, clip_p=0.5,
                 # continuous recorder / ACC line noise under the squelch (prob, dB below speech): real UWB keeps a
                 # ~30 dB speech-to-floor range, the squelch alone left ~48 dB (run6 autopsy)

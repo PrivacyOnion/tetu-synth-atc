@@ -41,7 +41,7 @@ from atc_norm import norm, tsa_relabel
 LOOKAHEADS = (0, 3, 6, 13)                   # = config.supported_num_lookahead_tokens (1 is not supported at inference)
 LA_WEIGHTS = (0.35, 0.15, 0.35, 0.15)        # emphasise 80 ms and 560 ms deployment points
 EN_ONLY = os.environ.get('TSA_EN_ONLY', '0') == '1'
-CZ_GREET = {'ahoj', 'dobry', 'dobre', 'den', 'vecer', 'hezky', 'diky', 'shledanou', 'nashledanou', 'cau', 'dekuji'}
+CZ_GREET = {'ahoj', 'hoy', 'dobry', 'dobre', 'den', 'vecer', 'hezky', 'diky', 'shledanou', 'nashledanou', 'cau', 'dekuji'}
 GAIN_DB = tuple(float(x) for x in os.environ.get('TSA_GAIN_DB', '-42,-12').split(','))
 SR = 16000
 QC_MAX_WER = float(os.environ.get('QC_MAX_WER', '0.35'))
@@ -90,12 +90,13 @@ class MixDataset(torch.utils.data.IterableDataset):
     """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
-                 style_w=(0.4, 0.4, 0.2), seed=0):
+                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15)):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
         self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
         self.seed = seed
+        self.p_speed, self.speed = p_speed, speed
 
     def _one(self, rng, chans, src_rows, prev):
         for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
@@ -118,9 +119,9 @@ class MixDataset(torch.utils.data.IterableDataset):
         else:
             y = _load(r['audio_filepath'])
         y = np.asarray(y, np.float32)
-        if rng.random() < 0.5:   # speed perturbation: real ATC is ~6 % faster than TSA on average
+        if rng.random() < self.p_speed:   # speed perturbation (also shifts pitch); real ATC is faster than the TTS
             import soxr
-            f = rng.uniform(0.95, 1.15)
+            f = rng.uniform(*self.speed)
             y = soxr.resample(y, SR * f, SR).astype(np.float32)
         return set_level(y, rng), r
 
@@ -328,7 +329,7 @@ def _sp_file(model_id):
 
 
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
-              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45)):
+              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), spec_fw=20):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -339,7 +340,7 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
         feats, att = tempo_augment(feats, att, rng, p_tempo, tempo)
         if p_vtlp > 0 or p_eq > 0:
             feats = voice_augment(feats, rng, att, p_vtlp=p_vtlp, p_eq=p_eq)
-        feats = spec_augment(feats, rng, att)
+        feats = spec_augment(feats, rng, att, f_w=spec_fw)
     prompt_ids = inp['prompt_ids'].to(device)
     labels = [sp.encode(b['text']) for b in batch]
     U = max(len(l) for l in labels)
@@ -443,6 +444,13 @@ def main(argv=None):
     ap.add_argument('--train-joint', action='store_true')
     ap.add_argument('--lr-joint', type=float, default=2e-4)
     ap.add_argument('--dev-at-start', action='store_true')
+    ap.add_argument('--p-speed', type=float, default=0.5)
+    ap.add_argument('--speed-min', type=float, default=0.95)
+    ap.add_argument('--speed-max', type=float, default=1.15)
+    ap.add_argument('--spec-fw', type=int, default=20, help='SpecAugment max frequency-mask width (mel bins)')
+    ap.add_argument('--ema', type=float, default=0.0, help='EMA decay of the weights (0 = off); dev/best use the EMA')
+    ap.add_argument('--dec-freeze-frac', type=float, default=0.0,
+                    help='freeze the RNN-T predictor for the last fraction of the steps (run6 autopsy: ILM drift)')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
 
@@ -523,7 +531,8 @@ def main(argv=None):
     sources = [read_manifest(s) for s in a.train.split(',')]
     for (rows, w, _), s in zip(sources, a.train.split(',')):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
-    ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed)
+    ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
+                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max))
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
@@ -535,14 +544,34 @@ def main(argv=None):
         print(f'[dev step 0] {d0}', flush=True)
         log.write(json.dumps({'step': 0, 'dev': d0}) + '\n')
     best = float('inf')
+    # EMA of the weights: Muon's late updates in L00-L17 are ~orthogonal run to run (diffusion, run6 autopsy);
+    # averaging keeps the consistent part. Warm-up: decay grows as (1+s)/(10+s) up to --ema.
+    ema = [p.detach().clone() for p in params] if a.ema > 0 else None
+
+    def swap_ema():
+        if ema is not None:
+            with torch.no_grad():
+                for p, e in zip(params, ema):
+                    tmp = p.detach().clone()
+                    p.copy_(e)
+                    e.copy_(tmp)
+    dec_frozen = False
     t0, sec_seen, run_loss = time.time(), 0.0, []
     it = batches(iter(dl), a.batch_sec)
     for step in range(1, a.steps + 1):
+        if a.dec_freeze_frac > 0 and not dec_frozen and step > a.steps * (1 - a.dec_freeze_frac):
+            for n, p in model.named_parameters():
+                if n.startswith('decoder.'):
+                    p.requires_grad_(False)
+                    p.grad = None
+            dec_frozen = True
+            print(f'decoder frozen from step {step}', flush=True)
         batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
             loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
-                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max))
+                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max),
+                                    spec_fw=a.spec_fw)
             dropped += n_bad
         except torch.OutOfMemoryError:
             for o in opts:
@@ -559,6 +588,10 @@ def main(argv=None):
             o.step()
             sc.step()
             o.zero_grad(set_to_none=True)
+        if ema is not None:
+            dcy = min(a.ema, (1 + step) / (10 + step))
+            with torch.no_grad():
+                torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - dcy)
         run_loss.append(loss)
         sec_seen += sum(len(b['audio']) for b in batch) / SR
         if step % a.log_every == 0:
@@ -571,6 +604,7 @@ def main(argv=None):
             log.flush()
             run_loss = []
         if dev and (step % a.eval_every == 0 or step == a.steps):
+            swap_ema()
             d = dev_eval(model, processor, dev)
             print(f'[dev step {step}] {d}', flush=True)
             log.write(json.dumps({'step': step, 'dev': d}) + '\n')
@@ -581,6 +615,8 @@ def main(argv=None):
                 processor.save_pretrained(os.path.join(a.out, 'best'))
                 shutil.copy(sp_path, os.path.join(a.out, 'best', 'tokenizer.model'))
                 print(f'  -> new best {best:.2f}, saved', flush=True)
+            swap_ema()
+            model.train()
     model.save_pretrained(os.path.join(a.out, 'last'))
     processor.save_pretrained(os.path.join(a.out, 'last'))
     shutil.copy(sp_path, os.path.join(a.out, 'last', 'tokenizer.model'))
