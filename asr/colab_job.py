@@ -6,9 +6,10 @@
 import os
 import subprocess
 
-job = os.environ.get('JOB', 'job')
-cmd = os.environ.get('CMD')
-n = int(os.environ.get('TAIL', '12'))
+# pop, not get: `colab exec --env` values persist in the kernel and would re-launch the job on the next status call
+job = os.environ.pop('JOB', 'job')
+cmd = os.environ.pop('CMD', None)
+n = int(os.environ.pop('TAIL', '12'))
 os.makedirs('/content/logs', exist_ok=True)
 log = f'/content/logs/{job}.log'
 pidf = f'/content/logs/{job}.pid'
