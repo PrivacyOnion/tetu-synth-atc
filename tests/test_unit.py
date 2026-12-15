@@ -160,7 +160,7 @@ def test_all_scenarios_and_airlines_integrity():
         assert 'twr' in s['fac'], f"Missing twr facility for {s['name']}"
         for w in s['wpt']:
             assert w == w.lower(), f"Uppercase waypoint {w} in {s['name']}"
-    assert len(T.AIRLINES) == 83
+    assert len(T.AIRLINES) == 91
     tels = {a for a, _, _ in T.AIRLINES}
     for s in T.SCENARIOS:          # home-base airline mixes must reference known telephony designators
         for a, w in s.get('airlines', []):
@@ -447,8 +447,8 @@ def test_atc_metrics_wer_cer_digits_and_callsign():
 
     # Wrong flight level digit but intact callsign
     digit_err = AM.score_utterance(
-        'speedbird one two three climb flight level two four zero',
-        'speedbird one two three climb flight level three four zero',
+        'speed bird one two three climb flight level two four zero',
+        'speed bird one two three climb flight level three four zero',
         lang='en',
     )
     assert digit_err['cs_exact'] is True

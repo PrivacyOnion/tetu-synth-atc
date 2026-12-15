@@ -76,3 +76,15 @@ if __name__ == '__main__':
               'runway 24L via Alpha, X-ray', 'flight level 100', 'squawk 7000', 'heading 300', 'OK-ABC <en-US>',
               'climb 2500 feet', 'okay niner']:
         print(f'{s!r:45} -> {norm(s)}')
+
+
+# TSA <= v1.6 transcripts -> v1.7 conventions (training labels only, never applied to evaluation references)
+_V17 = [(r'\bspeedbird\b', 'speed bird'), (r'\btopswiss\b', 'top swiss'), (r'\bcityhopper\b', 'city hopper'),
+        (r'\bsunexpress\b', 'sun express'), (r'\beurotrans\b', 'euro trans'), (r'\bstand by\b', 'standby'),
+        (r'\b(uh|er|um|ehm)\b', ' ')]
+
+
+def tsa_relabel(text):
+    for a, b in _V17:
+        text = re.sub(a, b, text)
+    return ' '.join(text.split())

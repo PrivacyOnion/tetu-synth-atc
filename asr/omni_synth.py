@@ -42,6 +42,9 @@ CLONE_ALIAS = {'cs': 'cs', 'sk': 'sk', 'pl': 'pl', 'hu': 'hu', 'ro': 'ro', 'de':
 ACRO = {'klm', 'csa', 'ils', 'vor', 'ndb', 'rnp', 'tma', 'ctr', 'dme', 'gps', 'ifr', 'vfr', 'atc', 'sid', 'rvr', 'qnh',
         'qfe', 'tcas', 'fms', 'eta', 'etd', 'lpv', 'ga'}
 WORDY = {'atis': 'atis', 'awos': 'awos'}
+# local place names inside English, pronounced the local way (OmniVoice accepts inline CMU/ARPAbet overrides)
+PHON = {'praha': '[P R AA1 HH AH0]', 'ruzyně': '[R UW1 Z IH0 N Y EH0]', 'ruzyne': '[R UW1 Z IH0 N Y EH0]',
+        'štefánik': '[SH T EH1 F AA0 N IH0 K]', 'stefanik': '[SH T EH1 F AA0 N IH0 K]', 'brno': '[B ER1 N AO0]'}
 
 
 def tts_text(segs, lang):
@@ -50,7 +53,8 @@ def tts_text(segs, lang):
     for seg in segs:
         sl, t = seg[0], seg[1]
         t = re.sub(r'\b([a-z])(?: ([a-z]))+\b', lambda m: m.group(0).upper(), t)   # 'q n h' -> 'Q N H'
-        t = ' '.join(' '.join(w.upper()) if w in ACRO else w for w in t.split(' '))
+        t = ' '.join(PHON.get(w.strip(','), w) if w.strip(',') in PHON else (' '.join(w.upper()) if w in ACRO else w)
+                     for w in t.split(' '))
         parts.append(t)
     s = ' '.join(parts).strip().strip(',')
     return (s[:1].upper() + s[1:] + '.') if s else s

@@ -36,7 +36,7 @@ import numpy as np
 import soundfile as sf
 import torch
 
-from atc_norm import norm
+from atc_norm import norm, tsa_relabel
 
 LOOKAHEADS = (0, 1, 3, 6, 13)
 LA_WEIGHTS = (0.25, 0.15, 0.15, 0.3, 0.15)   # emphasise 80 ms and 560 ms deployment points
@@ -57,7 +57,7 @@ def read_manifest(spec):
                         r = json.loads(l)
                     except json.JSONDecodeError:      # shard line being written right now
                         continue
-                    r['text'] = norm(r['text'])
+                    r['text'] = tsa_relabel(norm(r['text']))
                     if r['text'] and 0.4 <= r['duration'] <= 25:
                         rows.append(r)
     return rows, float(w or 1.0), spec

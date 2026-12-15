@@ -150,8 +150,8 @@ class Num:
 
 # ----------------------------------------------------------------------------------------------- pronunciation for the TTS
 TTS_RESPELL = {  # written forms a French TTS reads the way French controllers say them
-    'swiss': 'Souisse', 'topswiss': 'Top Souisse', 'edelweiss': 'Édelvaïsse', 'helvetic': 'Helvétic', 'easy': 'Izi',
-    'speedbird': 'Spidbeurd', 'ryan air': 'Raïane Air', 'wizz air': 'Ouize Air', 'euro wings': 'Euro Ouingse',
+    'swiss': 'Souisse', 'top swiss': 'Top Souisse', 'edelweiss': 'Édelvaïsse', 'helvetic': 'Helvétic', 'easy': 'Izi',
+    'speed bird': 'Spidbeurd', 'ryan air': 'Raïane Air', 'wizz air': 'Ouize Air', 'euro wings': 'Euro Ouingse',
     'lufthansa': 'Loufthansa', 'twin jet': 'Touine Jet', 'french bee': 'Frentch Bi', 'alpine': 'Alpaïne',
     'vueling': 'Vouéling', 'volotea': 'Volotéa', 'iberia': 'Ibéria', 'turkish': 'Teurkiche', 'qatari': 'Katari',
     'emirates': 'Émirètse', 'etihad': 'Étihad', 'united': 'Iounaïtède', 'shamrock': 'Chamrok', 'aegean': 'Égéane',
@@ -160,12 +160,12 @@ TTS_RESPELL = {  # written forms a French TTS reads the way French controllers s
     'klm': 'K L M', 'csa': 'C S A', 'sky travel': 'Skaï Travel', 'air hop': 'Air Hop', 'france soleil': 'France Soleil',
     'air france': 'Air France', 'reunion': 'Réunion', 'french west': 'Frentch Ouest', 'corsica': 'Corsica',
     'corsair': 'Corsair', 'air algerie': 'Air Algérie', 'royal air maroc': 'Royal Air Maroc',
-    'cityhopper': 'Siti Opeur', 'virgin': 'Veurdjine', 'american': 'Américanne', 'singapore': 'Singapour',
-    'icelandair': 'Aïcelande Air', 'discover': 'Discoveur', 'sunexpress': 'Seune Express',
+    'city hopper': 'Siti Opeur', 'virgin': 'Veurdjine', 'american': 'Américanne', 'singapore': 'Singapour',
+    'icelandair': 'Aïcelande Air', 'discover': 'Discoveur', 'sun express': 'Seune Express',
     'swift': 'Souift', 'time air': 'Taïme Air', 'itarrow': 'Itaro', 'pegasus': 'Pégazusse',
     'croatia': 'Croachia', 'logan': 'Logane', 'finnair': 'Finère', 'transat': 'Tranzate',
     'air baltic': 'Air Baltique', 'transavia': 'Tranzavia', 'condor': 'Kondor', 'luxair': 'Luxère',
-    'dolomiti': 'Dolomiti', 'tarom': 'Tarome', 'bel avia': 'Bèl Avia', 'eurotrans': 'Eurotrance',
+    'dolomiti': 'Dolomiti', 'tarom': 'Tarome', 'bel avia': 'Bèl Avia', 'euro trans': 'Eurotrance',
     'chalair': 'Chalère', 'tunair': 'Tounère', 'air serbia': 'Air Serbie', 'lot': 'Lotte',
     # alphabet as French crews say it
     'alfa': 'Alpha', 'charlie': 'Charli', 'echo': 'Écho', 'hotel': 'Hôtel', 'juliett': 'Juliette', 'mike': 'Maïk',

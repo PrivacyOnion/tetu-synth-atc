@@ -76,9 +76,9 @@ def fr_num(n, swiss=False):
 AIRLINES = [  # (telephony as spoken, home, weight)  home: fr = French speaking crew possible
     ('air france', 'fr', 10), ('france soleil', 'fr', 3), ('air hop', 'fr', 3), ('twin jet', 'fr', 1.5),
     ('corsica', 'fr', 1.5), ('french bee', 'fr', 0.7), ('corsair', 'fr', 1), ('reunion', 'fr', 0.4),
-    ('french west', 'fr', 0.4), ('swiss', 'ch', 6), ('topswiss', 'ch', 3), ('edelweiss', 'ch', 1.2),
+    ('french west', 'fr', 0.4), ('swiss', 'ch', 6), ('top swiss', 'ch', 3), ('edelweiss', 'ch', 1.2),
     ('helvetic', 'ch', 1.2), ('alpine', 'eu', 3), ('easy', 'uk', 5), ('ryan air', 'eu', 5), ('wizz air', 'eu', 3),
-    ('euro wings', 'de', 3), ('lufthansa', 'de', 4), ('speedbird', 'uk', 3), ('klm', 'nl', 3), ('austrian', 'at', 2),
+    ('euro wings', 'de', 3), ('lufthansa', 'de', 4), ('speed bird', 'uk', 3), ('klm', 'nl', 3), ('austrian', 'at', 2),
     ('csa', 'cz', 2.5), ('sky travel', 'cz', 2), ('scandinavian', 'se', 1.5), ('iberia', 'es', 1.5),
     ('vueling', 'es', 2.5), ('volotea', 'es', 2), ('itarrow', 'it', 1.5), ('dolomiti', 'it', 1),
     ('air portugal', 'pt', 1.2), ('finnair', 'fi', 1), ('turkish', 'tr', 1.5), ('qatari', 'qa', 1),
@@ -86,15 +86,17 @@ AIRLINES = [  # (telephony as spoken, home, weight)  home: fr = French speaking 
     ('transat', 'ca', 0.6), ('shamrock', 'ie', 0.8), ('air baltic', 'lv', 1), ('aegean', 'gr', 0.8), ('lot', 'pl', 1),
     ('beeline', 'be', 1.2), ('luxair', 'lu', 1), ('royal air maroc', 'ma', 0.8), ('air algerie', 'dz', 0.6),
     ('tunair', 'tn', 0.6), ('nor shuttle', 'no', 0.6), ('fedex', 'us', 0.5), ('world express', 'de', 0.5),
-    ('eurotrans', 'de', 0.4), ('swift', 'es', 0.3), ('bel avia', 'by', 0.2), ('time air', 'cz', 0.3),
+    ('euro trans', 'de', 0.4), ('swift', 'es', 0.3), ('bel avia', 'by', 0.2), ('time air', 'cz', 0.3),
     ('netjets', 'pt', 0.4), ('smart lynx', 'lv', 0.4), ('condor', 'de', 0.8), ('channex', 'uk', 0.6),
-    ('transavia', 'nl', 1.4), ('cityhopper', 'nl', 1.2), ('chalair', 'fr', 0.8), ('amelia', 'fr', 0.6),
+    ('transavia', 'nl', 1.4), ('city hopper', 'nl', 1.2), ('chalair', 'fr', 0.8), ('amelia', 'fr', 0.6),
     ('europa', 'es', 1.2), ('pegasus', 'tr', 1.1), ('croatia', 'hr', 0.7), ('tarom', 'ro', 0.6),
     ('air serbia', 'rs', 0.6), ('virgin', 'uk', 0.7), ('american', 'us', 0.9), ('singapore', 'sg', 0.6),
-    ('icelandair', 'is', 0.5), ('discover', 'de', 0.7), ('logan', 'uk', 0.6), ('sunexpress', 'tr', 0.8),
+    ('icelandair', 'is', 0.5), ('discover', 'de', 0.7), ('logan', 'uk', 0.6), ('sun express', 'tr', 0.8),
     # home-airport-only carriers (weight 0 globally, drawn via the scenario's own `airlines` list)
     ('qantas', 'au', 0), ('jetstar', 'au', 0), ('velocity', 'au', 0), ('rex', 'au', 0), ('qlink', 'au', 0),
     ('air new zealand', 'nz', 0), ('cathay', 'hk', 0),
+    ('aero flot', 'ru', 1.0), ('air berlin', 'de', 0.8), ('german wings', 'de', 0.8), ('thai', 'th', 0.4),
+    ('el al', 'il', 0.5), ('smart wings', 'cz', 1.0), ('travel service', 'cz', 0.6), ('israir', 'il', 0.2),
 ]
 REG_PREFIX = {
     'fr': ['f'], 'ch': ['h b'], 'cz': ['o k'], 'de': ['d'], 'uk': ['g'], 'be': ['o o'], 'it': ['i'],
@@ -444,6 +446,11 @@ _LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'sk': 
               'de': 'de', 'at': 'de', 'es': 'es', 'it': 'it'}
 
 
+LOCAL_TTS = {  # transcript word -> (tts language, tts text) when said inside English phraseology
+    'praha': ('cs', 'praha'), 'ruzyne': ('cs', 'ruzyně'), 'brno': ('cs', 'brno'), 'stefanik': ('sk', 'štefánik'),
+}
+
+
 class Utt:
     def __init__(self, lang):
         self.lang = lang
@@ -453,7 +460,26 @@ class Utt:
         """add one or more transcript words (string); tts text defaults to the same words."""
         if not words:
             return self
-        self.toks.append((words, lang or self.lang, tts if tts is not None else words))
+        L = lang or self.lang
+        if L == 'en' and tts is None and any(x in LOCAL_TTS for x in words.split()):
+            buf = []
+            for x in words.split():           # local place names get their own local-language TTS segment
+                if x in LOCAL_TTS:
+                    if buf:
+                        self.toks.append((' '.join(buf), L, ' '.join(buf)))
+                        buf = []
+                    self.toks.append((x, LOCAL_TTS[x][0], LOCAL_TTS[x][1]))
+                else:
+                    buf.append(x)
+            if buf:
+                self.toks.append((' '.join(buf), L, ' '.join(buf)))
+            return self
+        self.toks.append((words, L, tts if tts is not None else words))
+        return self
+
+    def hes(self, sound):
+        """hesitation: spoken by the TTS, absent from the ASR label (corpora tag and drop them)."""
+        self.toks.append(('', self.lang, sound))
         return self
 
     def brk(self):
@@ -734,6 +760,9 @@ class Gen:
     def facility(self, sc, key, lang):
         fac = sc['fac'].get(key) or sc['fac'].get('twr')
         name = fac[1] if lang == 'fr' and fac[1] else fac[0]
+        if lang == 'en':
+            u = Utt('en').w(name)                 # splits local place names into local-language TTS segments
+            return u.toks
         return [(name, lang, name)]
 
     # ----------------------------------------------------------- message builders
@@ -793,13 +822,13 @@ class Gen:
         if kind == 'short':
             if role == 'atco':
                 self._cs(u, cs, lang); u.brk()
-                choices_en = ['roger', 'go ahead', 'stand by', 'say again', 'identified', 'radar contact', 'correct',
+                choices_en = ['roger', 'go ahead', 'standby', 'say again', 'identified', 'radar contact', 'correct',
                               'readback correct', 'affirm', 'negative', 'thank you', 'good bye', 'bye bye']
                 choices_fr = ['reçu', 'parlez', 'attendez', 'répétez', 'identifié', 'contact radar', 'correct',
                               'collationnement correct', 'affirmatif', 'négatif', 'merci', 'au revoir', 'bonne journée']
                 u.w(r.choice(choices_fr if fr else choices_en))
             else:
-                choices_en = ['roger', 'wilco', 'roger thank you', 'ok thank you', 'say again', 'stand by', 'go ahead',
+                choices_en = ['roger', 'wilco', 'roger thank you', 'ok thank you', 'say again', 'standby', 'go ahead',
                               'sorry say again', 'affirm', 'negative', 'roger good bye', 'thank you bye bye', 'ok copy thank you']
                 choices_fr = ['reçu', 'bien reçu', 'reçu merci', 'répétez', 'attendez', 'affirmatif', 'négatif',
                               'merci au revoir', 'ok merci', 'reçu bonne journée', 'parlez']
@@ -1069,7 +1098,7 @@ class Gen:
             else:
                 u.w(r.choice(['climbing', 'climb', 'climb to']) if rb else r.choice(['climb', 'climb to', 'climb and maintain', 'continue climb']))
                 if not rb and r.random() < 0.04:
-                    u.w(r.choice(['uh', 'er']))
+                    u.hes(r.choice(['uh', 'er']))
                 u.extend(self.fl('en', swiss)[0] if r.random() < 0.8 else self.altitude('en', swiss)[0])
                 if not rb and r.random() < 0.15:
                     u.brk().w(r.choice(['rate one thousand five hundred feet per minute or greater',
