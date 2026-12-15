@@ -112,6 +112,7 @@ def main(argv=None):
     ap.add_argument('--fr-keep', type=float, default=0.15)
     ap.add_argument('--seed', type=int, default=11)
     ap.add_argument('--prefix', default='omni')
+    ap.add_argument('--qc-model', default='nvidia/nemotron-3.5-asr-streaming-0.6b', help="'' to disable inline ASR QC")
     a = ap.parse_args(argv)
 
     import torch
@@ -127,6 +128,13 @@ def main(argv=None):
     model = OmniVoice.from_pretrained('k2-fsa/OmniVoice', device_map='cuda:0', dtype=torch.float16)
     sr_out = getattr(model, 'sampling_rate', 24000)
     pools = load_pools(a.prompts)
+    qc = None
+    if a.qc_model:                      # inline ASR round-trip: every row gets qc_wer (trainer filters on it)
+        sys.path.insert(0, _HERE)
+        import eval_asr as E
+        from atc_norm import norm as _norm
+        from tsa import metrics4 as M4
+        qc = E.load_model(a.qc_model)
     print('prompt pools:', {k: len(v) for k, v in pools.items()}, flush=True)
     vcache = {}
 
@@ -160,18 +168,29 @@ def main(argv=None):
             print('batch failed:', repr(e)[:200], flush=True)
             queues[mode] = []
             return
-        for x, w in zip(q, wavs):
+        ys = []
+        for w in wavs:
             w = np.asarray(w, np.float32).reshape(-1)
-            if w.size < 0.5 * sr_out:
+            y = soxr.resample(w, sr_out, 16000).astype(np.float32) if w.size >= 0.5 * sr_out else None
+            ys.append(None if y is None else y / (np.abs(y).max() + 1e-9) * 0.9)
+        qcw = [None] * len(q)
+        if qc is not None:
+            for lg in sorted({LANG_TAG[x['lang']] for x in q}):
+                ix = [i for i, x in enumerate(q) if LANG_TAG[x['lang']] == lg and ys[i] is not None]
+                if ix:
+                    hs = E.transcribe(qc[0], qc[1], [ys[i] for i in ix], 13, lg, 48)
+                    for i, h in zip(ix, hs):
+                        ref = _norm(q[i]['text']).split()
+                        qcw[i] = round(M4.wer_counts(ref, _norm(h).split())[0] / max(1, len(ref)), 3)
+        for x, y, qw in zip(q, ys, qcw):
+            if y is None:
                 continue
-            y = soxr.resample(w, sr_out, 16000).astype(np.float32)
-            y = y / (np.abs(y).max() + 1e-9) * 0.9
             fn = os.path.join(a.out, 'audio', f'{x["uid"]}.flac')
             sf.write(fn, y, 16000, subtype='PCM_16')
             man.write(json.dumps({'audio_filepath': fn, 'clean': fn, 'always_fly': True, 'duration': round(len(y) / 16000, 3),
                                   'text': x['text'], 'tts': x['tts'], 'target_lang': LANG_TAG[x['lang']], 'lang': x['lang'],
                                   'role': x['role'], 'scenario': x['scenario'], 'voice': x['label'], 'speed': x['speed'],
-                                  'uid': x['uid'], 'engine': 'omnivoice'}) + '\n')
+                                  'uid': x['uid'], 'engine': 'omnivoice', 'qc_wer': qw}) + '\n')
             n_ok += 1
         man.flush()
         queues[mode] = []

@@ -41,6 +41,7 @@ from atc_norm import norm, tsa_relabel
 LOOKAHEADS = (0, 1, 3, 6, 13)
 LA_WEIGHTS = (0.25, 0.15, 0.15, 0.3, 0.15)   # emphasise 80 ms and 560 ms deployment points
 SR = 16000
+QC_MAX_WER = float(os.environ.get('QC_MAX_WER', '0.35'))
 
 
 # ----------------------------------------------------------------------------------------------- data
@@ -58,6 +59,8 @@ def read_manifest(spec):
                     except json.JSONDecodeError:      # shard line being written right now
                         continue
                     r['text'] = tsa_relabel(norm(r['text']))
+                    if r.get('qc_wer') is not None and r['qc_wer'] > QC_MAX_WER:   # TTS round-trip failed
+                        continue
                     if r['text'] and 0.4 <= r['duration'] <= 25:
                         rows.append(r)
     return rows, float(w or 1.0), spec
