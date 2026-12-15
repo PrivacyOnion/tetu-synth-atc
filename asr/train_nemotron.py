@@ -45,16 +45,22 @@ SR = 16000
 
 # ----------------------------------------------------------------------------------------------- data
 def read_manifest(spec):
+    """'path_or_glob[:weight]' -> (rows, weight, pattern). Globs let training follow a corpus still being generated."""
+    import glob as _glob
     path, _, w = spec.partition(':')
     rows = []
-    with open(path, encoding='utf-8') as f:
-        for l in f:
-            if l.strip():
-                r = json.loads(l)
-                r['text'] = norm(r['text'])
-                if r['text'] and 0.4 <= r['duration'] <= 25:
-                    rows.append(r)
-    return rows, float(w or 1.0)
+    for fp in sorted(_glob.glob(path)):
+        with open(fp, encoding='utf-8') as f:
+            for l in f:
+                if l.strip():
+                    try:
+                        r = json.loads(l)
+                    except json.JSONDecodeError:      # shard line being written right now
+                        continue
+                    r['text'] = norm(r['text'])
+                    if r['text'] and 0.4 <= r['duration'] <= 25:
+                        rows.append(r)
+    return rows, float(w or 1.0), spec
 
 
 def _load(path):
@@ -72,7 +78,7 @@ class MixDataset(torch.utils.data.IterableDataset):
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
                  style_w=(0.4, 0.4, 0.2), seed=0):
-        self.sources = sources            # list of (rows, weight)
+        self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
         self.seed = seed
@@ -102,10 +108,14 @@ class MixDataset(torch.utils.data.IterableDataset):
         wid = wi.id if wi else 0
         rng = np.random.default_rng(self.seed * 9973 + wid + int(time.time()) % 100000)
         chans = {s: R4.Channel(style=s) for s in self.styles}
-        ws = np.array([w for _, w in self.sources], dtype=np.float64)
+        ws = np.array([w for _, w, _ in self.sources], dtype=np.float64)
         ws /= ws.sum()
         prev = None
+        n_out = 0
         while True:
+            n_out += 1
+            if n_out % 3000 == 0:          # pick up utterances generated since the last read
+                self.sources = [read_manifest(sp) for _, _, sp in self.sources]
             rows = self.sources[int(rng.choice(len(self.sources), p=ws))][0]
             y, r = self._one(rng, chans, rows, prev)
             texts, lang = [r['text']], r.get('target_lang', 'en-US')
@@ -201,7 +211,8 @@ def _sp_file(model_id):
     return _SP[model_id + '#path']
 
 
-def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True):
+def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
+              max_tok_loss=15.0, bad_log=None):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -229,12 +240,24 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     if T_len is None:  # fall back to subsampling arithmetic
         T_len = torch.ceil(att.sum(-1).float() / (att.shape[1] / h.shape[1])).long().clamp(max=h.shape[1])
     h = h[:, :int(T_len.max())]
+    # time slice sized so one (B, t, U+1, V) slice stays ~1.2 GB in bf16+fp32
+    V = model.joint.head.out_features
+    t_chunk = max(1, min(joint_chunk, int(1.2e9 / (len(batch) * (U + 1) * V * 6))))
     with torch.autocast('cuda', dtype=torch.bfloat16):
-        blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h, g, lab, blank, t_chunk=joint_chunk)
+        blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h, g, lab, blank, t_chunk=t_chunk)
     losses = rnnt_loss_from_log_probs(blank_lp, emit_lp, T_len, lab_len)
-    loss = losses.sum() / lab_len.sum().float()                # mean_volume (NeMo/Parakeet convention)
+    per_tok = losses.detach() / lab_len.float()
+    keep = per_tok < max_tok_loss                            # drop broken samples (e.g. PTT cut swallowed the words)
+    if bad_log is not None and (~keep).any():
+        for i in torch.nonzero(~keep).flatten().tolist():
+            bad_log.write(json.dumps({'per_tok': round(float(per_tok[i]), 2), 'dur': round(len(batch[i]['audio']) / SR, 2),
+                                      'T': int(T_len[i]), 'U': int(lab_len[i]), 'la': lookahead, 'text': batch[i]['text']}) + '\n')
+        bad_log.flush()
+    if not keep.any():
+        return float('nan'), 0
+    loss = losses[keep].sum() / lab_len[keep].sum().float()    # mean_volume (NeMo/Parakeet convention)
     loss.backward()
-    return float(loss.detach())
+    return float(loss.detach()), int((~keep).sum())
 
 
 # ---------------------------------------------------------------------------------------------- dev
@@ -312,13 +335,15 @@ def main(argv=None):
         0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0, s - a.warmup) / max(1, a.steps - a.warmup))))))
 
     sources = [read_manifest(s) for s in a.train.split(',')]
-    for (rows, w), s in zip(sources, a.train.split(',')):
+    for (rows, w, _), s in zip(sources, a.train.split(',')):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, max_dur=a.max_dur, seed=a.seed)
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
+    bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')
+    dropped = 0
     if dev:
         d0 = dev_eval(model, processor, dev)
         print(f'[dev step 0] {d0}', flush=True)
@@ -330,7 +355,8 @@ def main(argv=None):
         batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
-            loss = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk)
+            loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log)
+            dropped += n_bad
         except torch.OutOfMemoryError:
             opt.zero_grad(set_to_none=True)
             torch.cuda.empty_cache()
@@ -349,7 +375,7 @@ def main(argv=None):
             el = time.time() - t0
             msg = {'step': step, 'loss': round(float(np.mean(run_loss)), 4), 'gn': round(float(gn), 2),
                    'lr': sched.get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),
-                   'mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 1)}
+                   'mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 1), 'dropped': dropped}
             print(json.dumps(msg), flush=True)
             log.write(json.dumps(msg) + '\n')
             log.flush()
