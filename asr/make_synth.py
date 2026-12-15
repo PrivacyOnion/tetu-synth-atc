@@ -7,9 +7,11 @@ diversity costs 1 x TTS. The clean render is kept too (--keep-clean) for on-the-
 usage:
   python asr/make_synth.py --out ../synth/v1 --num 20000 --workers 12 --renders 2
 """
+import os
+for _v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+    os.environ.setdefault(_v, '1')     # must precede numpy import: N workers x N BLAS threads thrashes the VM
 import argparse
 import json
-import os
 import random
 import sys
 import time
