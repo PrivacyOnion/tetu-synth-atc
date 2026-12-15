@@ -163,7 +163,18 @@ HOME_ACC = {'fr': [('fr', 85), ('native', 15)], 'ch': [('fr', 45), ('de', 40), (
             'lv': [('ru', 50), ('uk', 30), ('native', 20)], 'by': [('ru', 90), ('uk', 10)],
             'ro': [('ro', 85), ('native', 15)], 'hr': [('cs', 35), ('sk', 25), ('it', 15), ('de', 15), ('native', 10)],
             'rs': [('ru', 35), ('cs', 35), ('ro', 15), ('native', 15)], 'is': [('sv', 45), ('da', 35), ('native', 20)],
-            'sg': [('native', 55), ('l2:zh', 30), ('hi', 15)]}
+            'sg': [('native', 55), ('l2:zh', 30), ('hi', 15)],
+            # v1.8 en-route traffic mix
+            'ua': [('uk', 60), ('ru', 30), ('native', 10)], 'md': [('ro', 60), ('ru', 30), ('native', 10)],
+            'ge': [('ru', 70), ('native', 30)], 'am': [('ru', 70), ('native', 30)], 'az': [('ru', 50), ('tr', 40), ('native', 10)],
+            'kz': [('ru', 85), ('native', 15)], 'uz': [('ru', 85), ('native', 15)], 'bg': [('ru', 40), ('cs', 30), ('ro', 20), ('native', 10)],
+            'me': [('cs', 40), ('ru', 40), ('native', 20)], 'si': [('cs', 40), ('de', 30), ('it', 20), ('native', 10)],
+            'sk': [('sk', 85), ('cs', 10), ('native', 5)], 'hu': [('hu', 90), ('native', 10)],
+            'dk': [('da', 85), ('native', 15)], 'ee': [('fi', 40), ('ru', 40), ('native', 20)],
+            'cn': [('l2:zh', 90), ('native', 10)], 'tw': [('l2:zh', 90), ('native', 10)], 'kr': [('l2:zh', 40), ('native', 60)],
+            'vn': [('vi', 80), ('l2:zh', 10), ('native', 10)], 'my': [('native', 40), ('l2:zh', 30), ('hi', 30)],
+            'pk': [('hi', 50), ('l2:hi', 40), ('native', 10)], 'om': [('ar', 30), ('l2:ar', 30), ('hi', 20), ('native', 20)],
+            'bh': [('ar', 35), ('l2:ar', 35), ('native', 30)]}
 ATCO_ACC = {
     'LK': [('cs', 75), ('sk', 10), ('native', 10), ('pl', 5)],
     'LZ': [('sk', 70), ('cs', 15), ('hu', 5), ('native', 10)],

@@ -152,7 +152,7 @@ def test_all_scenarios_and_airlines_integrity():
     from tsa import atc_text as T
 
     names = [s['name'] for s in T.SCENARIOS]
-    assert len(names) == len(set(names)) == 49
+    assert len(names) == len(set(names)) == 50
     for s in T.SCENARIOS:
         assert s['rwy'], f"Empty runways for {s['name']}"
         assert s['wpt'], f"Empty waypoints for {s['name']}"
@@ -160,11 +160,29 @@ def test_all_scenarios_and_airlines_integrity():
         assert 'twr' in s['fac'], f"Missing twr facility for {s['name']}"
         for w in s['wpt']:
             assert w == w.lower(), f"Uppercase waypoint {w} in {s['name']}"
-    assert len(T.AIRLINES) == 91
+    assert len(T.AIRLINES) == 140
+    assert len({a for a, _, _ in T.AIRLINES}) == len(T.AIRLINES)
     tels = {a for a, _, _ in T.AIRLINES}
     for s in T.SCENARIOS:          # home-base airline mixes must reference known telephony designators
         for a, w in s.get('airlines', []):
             assert a in tels and w > 0, f"Unknown local airline {a} in {s['name']}"
+
+
+def test_enroute_phraseology():
+    from tsa import atc_text as T
+
+    sc = next(s for s in T.SCENARIOS if s['name'] == 'LKAA')
+    kinds = set()
+    for i in range(400):
+        g = T.Gen(f'enr-{i}')
+        cs = g.callsign(sc, 'any')
+        u = T.Utt('en')
+        kind = g._enroute(u, sc, cs, 'atco' if i % 2 else 'pilot')
+        txt = u.transcript()
+        assert kind.startswith('enroute_') and txt.strip() and '  ' not in txt, (kind, txt)
+        assert all(t[1] in ('en', 'cs', 'sk') for t in u.toks if t[0]), u.toks
+        kinds.add(kind)
+    assert len(kinds) >= 15
 
 
 def test_radio4_extreme_inputs_safe():
