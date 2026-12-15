@@ -67,7 +67,7 @@ def read_manifest(spec):
                     if EN_ONLY and r.get('target_lang', 'en-US') != 'en-US':
                         continue
                     if r.get('target_lang', 'en-US') == 'en-US' and CZ_GREET.intersection(r['text'].split()):
-                        continue      # UWB-ATCC transcripts drop Czech courtesy words; labelled ones taught 'ahoj' insertions
+                        continue      # Czech word left after tsa_relabel stripped the greetings: unknown convention, skip
                     if r['text'] and 0.4 <= r['duration'] <= 25:
                         rows.append(r)
     return rows, float(w or 1.0), spec

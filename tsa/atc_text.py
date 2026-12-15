@@ -494,8 +494,9 @@ GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'fr': [('bonjour', 'fr', 'bonjour'), ('bonsoir', 'fr', 'bonsoir'), ('salut', 'fr', 'salut')],
     'fr_bye': [('au revoir', 'fr', 'au revoir'), ('bonne journee', 'fr', 'bonne journée'), ('bonne soiree', 'fr', 'bonne soirée'),
                ('merci', 'fr', 'merci'), ('salut', 'fr', 'salut'), ('a plus', 'fr', 'à plus'), ('bon vol', 'fr', 'bon vol')],
-    'cz': [('dobry den', 'cs', 'dobrý den'), ('ahoj', 'cs', 'ahoj'), ('hezky den', 'cs', 'hezký den')],
-    'cz_bye': [('ahoj', 'cs', 'ahoj'), ('diky', 'cs', 'díky'), ('na shledanou', 'cs', 'na shledanou'), ('hezky vecer', 'cs', 'hezký večer')],
+    # Czech courtesy words are spoken but not transcribed (UWB-ATCC convention): empty transcript
+    'cz': [('', 'cs', 'dobrý den'), ('', 'cs', 'ahoj'), ('', 'cs', 'hezký den')],
+    'cz_bye': [('', 'cs', 'ahoj'), ('', 'cs', 'díky'), ('', 'cs', 'na shledanou'), ('', 'cs', 'hezký večer')],
     'ch_de': [('gruezi', 'de', 'grüezi'), ('gruezi mitenand', 'de', 'grüezi mitenand'), ('hoi', 'de', 'hoi')],
     'ch_de_bye': [('adieu', 'de', 'adieu'), ('merci vielmal', 'de', 'merci vielmal'), ('tschuess', 'de', 'tschüss'), ('ciao', 'it', 'ciao')],
     'de': [('guten tag', 'de', 'guten tag'), ('hallo', 'de', 'hallo'), ('servus', 'de', 'servus')],
@@ -507,9 +508,9 @@ GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'en': [('good morning', 'en', 'good morning'), ('good day', 'en', 'good day'), ('hello', 'en', 'hello')],
     'en_bye': [('good day', 'en', 'good day'), ('thank you', 'en', 'thank you'), ('bye bye', 'en', 'bye bye'), ('see you', 'en', 'see you')],
 }
-# local-language greeting rate inside English messages; UWB-ATCC transcripts almost never contain
-# Czech greetings (2 'ahoj' in 5.6k train utterances), so they stay rare in cz/sk airspace
-GREET_RATE = {'cz': 0.02}
+# local-language greeting rate inside English messages. Czech greetings are audible on UWB-ATCC but absent from
+# its transcripts, so they are generated spoken-only, often enough that the model learns to stay silent on them
+GREET_RATE = {'cz': 0.12}
 _LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'sk': 'cz', 'ch_de': 'ch_de',
               'de': 'de', 'at': 'de', 'es': 'es', 'it': 'it'}
 
@@ -525,8 +526,11 @@ class Utt:
         self.toks = []
 
     def w(self, words, lang=None, tts=None):
-        """add one or more transcript words (string); tts text defaults to the same words."""
+        """add one or more transcript words (string); tts text defaults to the same words.
+        words='' with tts given: spoken by the TTS but left out of the label (e.g. Czech courtesy words)."""
         if not words:
+            if tts:
+                self.toks.append(('', lang or self.lang, tts))
             return self
         L = lang or self.lang
         if L == 'en' and tts is None and any(x in LOCAL_TTS for x in words.split()):

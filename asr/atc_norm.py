@@ -101,7 +101,11 @@ if __name__ == '__main__':
 # TSA <= v1.6 transcripts -> v1.7 conventions (training labels only, never applied to evaluation references)
 _V17 = [(r'\bspeedbird\b', 'speed bird'), (r'\btopswiss\b', 'top swiss'), (r'\bcityhopper\b', 'city hopper'),
         (r'\bsunexpress\b', 'sun express'), (r'\beurotrans\b', 'euro trans'), (r'\bstand by\b', 'standby'),
-        (r'\b(uh|er|um|ehm)\b', ' ')]
+        (r'\b(uh|er|um|ehm)\b', ' '),
+        # UWB-ATCC writes English exonyms and leaves Czech courtesy words out of the transcript: the audio keeps
+        # them, the label drops them (labelled ones taught 'ahoj' / 'dobry den' insertions)
+        (r'\bwarszawa\b', 'warsaw'), (r'\bmunchen\b', 'munich'),
+        (r'\b(dobry den|dobre rano|hezky den|hezky vecer|dobry vecer|na shledanou|nashledanou|shledanou|ahoj|hoy|diky|dekuji|cau)\b', ' ')]
 
 
 def tsa_relabel(text):

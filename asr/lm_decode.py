@@ -84,6 +84,18 @@ class KNLM:
         return math.log(max(p, 1e-12))
 
 
+class _LMUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if name == 'KNLM':              # LMs built by running this file as a script were pickled as __main__.KNLM
+            return KNLM
+        return super().find_class(module, name)
+
+
+def load_lm(path):
+    with open(path, 'rb') as f:
+        return _LMUnpickler(f).load()
+
+
 def build(a):
     import sentencepiece as spm
     from atc_norm import norm
@@ -304,8 +316,7 @@ def _load(a):
     sp = spm.SentencePieceProcessor(model_file=os.path.join(a.model, 'tokenizer.model'))
     lm = None
     if a.lm:
-        with open(a.lm, 'rb') as f:
-            lm = pickle.load(f)
+        lm = load_lm(a.lm)
     return model, processor, sp, lm
 
 

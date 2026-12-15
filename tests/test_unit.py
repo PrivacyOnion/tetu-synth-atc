@@ -649,3 +649,19 @@ def test_disfluent_fillers_spoken_not_labelled():
             n_corr += 1
         assert len(label) >= len(before)
     assert n_fill > 50 and n_corr > 0
+
+
+def test_czech_greetings_spoken_not_labelled():
+    from tsa import atc_text as T
+    sys.path.insert(0, os.path.join(ROOT, 'asr'))
+    from atc_norm import tsa_relabel
+    n_spoken = 0
+    for i in range(3000):
+        u, meta = T.Gen(f'czg{i}').build()
+        label = u.transcript().split()
+        spoken = ' '.join(t for _, t in u.segments()).replace(',', ' ').split()
+        assert not {'ahoj', 'dobry', 'diky', 'shledanou'} & set(label)
+        n_spoken += any(w in ('ahoj', 'dobrý', 'díky', 'shledanou') for w in spoken)
+    assert n_spoken > 10
+    assert tsa_relabel('ahoj praha radar dobry den lufthansa one warszawa radar munchen') == \
+        'praha radar lufthansa one warsaw radar munich'
