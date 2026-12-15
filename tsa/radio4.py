@@ -135,15 +135,20 @@ STYLES = {
                   # darker radio voice, as measured on real ATCO2 speech (ltas_check.py): (kind, Hz, dB mean, dB sd, Q)
                   voice_eq=(('pk', 350, 1.5, 1.0, 1.0), ('hs', 1500, -5.0, 1.2, 0), ('hs', 2600, -5.0, 1.0, 0))),
     # UWB-ATCC-like: ACC recorder at 8 kHz, squelch silence around the transmission; as hard to understand as ATCO2
-    'uwb': dict(pre=(0.9, 0.1, 0.45), key_lead=(0.05, 0.3), key_tail=(0.05, 0.3), post=(0.8, 0.05, 0.35),
+    'uwb': dict(pre=(0.8, 0.03, 0.3), key_lead=(0.05, 0.3), key_tail=(0.05, 0.3), post=(0.8, 0.05, 0.35),
                 squelch=1.0, mute_pre=1.0, sq_tail=(0.02, 0.15),
                 cnr_pilot=(16, 44), cnr_atco=(22, 50), sdr=0.0, if_narrow=(4000, 7000), tx_hp=(300, 450), room_snr=(16, 32), presence=0.3,
                 mid=(1.0, 800, 1400, 3, 6), room_slope=(-7, -4), rx_lf=0.7, rumble=(0.002, 0.015), cshift=0.8, alaw=0.6,
                 tx_lp=(4500, 6000), rx_lp_narrow=(3600, 4200), couple_hz=((0.6, 1.0, 20), (40, 120)), rx_lp=False,
                 peak_norm=0.0, rms=(-31.5, 3.8), sr8k=1.0, hum=(0.0, -40, -30), bad=0.2, bad_cnr=(8, 16), bad_drive=(1.6, 2.6),
                 scene_shift=-3.0, drive_mul=1.5, clip_p=0.5,
-                # real UWB voices are much darker: more 300-600 Hz, far less 1.2-2.7 kHz (ltas_check.py)
-                voice_eq=(('pk', 450, 2.5, 1.0, 0.9), ('pk', 1750, -9.5, 1.5, 0.9), ('hs', 2900, -0.5, 0.8, 0))),
+                # continuous recorder / ACC line noise under the squelch (prob, dB below speech): real UWB keeps a
+                # ~30 dB speech-to-floor range, the squelch alone left ~48 dB (run6 autopsy)
+                floor=(0.7, -38.0, -24.0),
+                # real UWB voices are much darker: more 300-600 Hz, far less 1.2-2.7 kHz (ltas_check.py);
+                # run6 autopsy: still too much 3-3.8 kHz and < 300 Hz energy vs real UWB-train
+                voice_eq=(('pk', 450, 2.5, 1.0, 0.9), ('pk', 1750, -9.5, 1.5, 0.9), ('hs', 2900, -0.5, 0.8, 0),
+                          ('pk', 3400, -2.5, 1.0, 1.2), ('ls', 300, -3.0, 1.0, 0))),
 }
 
 # Domain-generalization ("wild") sub-profiles: intentionally diverge from ATCO2 and UWB so ASR models
@@ -534,6 +539,11 @@ class Channel:
                 gate = np.convolve(gate, w_sq / (w_sq.sum() + 1e-12), mode='same')[:N]
             y = y * gate
             info['squelch'] = True
+        fl = P.get('floor')
+        if fl and rng.random() < fl[0]:
+            nz = sosfilt(_sos('low', rng.uniform(3300, 3900), 4), _colored(N, rng, rng.uniform(-4.5, -1.5)))
+            y = y + nz / (np.std(nz) + 1e-12) * np.std(y[s0:s0 + n_sp]) * 10 ** (rng.uniform(fl[1], fl[2]) / 20)
+            info['floor'] = True
         # ---------------- recorder
         if self.tilt is not None:
             lsd, hsd = self.tilt(rng)
