@@ -64,6 +64,9 @@ def read_manifest(spec):
 
 
 def _load(path):
+    info = sf.info(path)
+    if not (0 < info.frames < 30 * info.samplerate):
+        raise ValueError(f'bad audio file {path}')
     y, sr = sf.read(path, dtype='float32')
     if y.ndim > 1:
         y = y.mean(1)
@@ -84,6 +87,14 @@ class MixDataset(torch.utils.data.IterableDataset):
         self.seed = seed
 
     def _one(self, rng, chans, src_rows, prev):
+        for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
+            try:
+                return self._one_raw(rng, chans, src_rows, prev)
+            except Exception:
+                continue
+        raise RuntimeError('20 consecutive unreadable samples')
+
+    def _one_raw(self, rng, chans, src_rows, prev):
         r = src_rows[int(rng.integers(len(src_rows)))]
         clean = r.get('clean')
         if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
