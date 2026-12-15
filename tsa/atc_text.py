@@ -476,10 +476,28 @@ SCENARIOS = [
          ),
 ]
 
-# probability of a minimal callsign-centred turn in English (raise it to build a short-clip corpus)
-P_SHORT = float(os.environ.get('TSA_P_SHORT', '0.06'))
+# probability of a minimal / short turn in English (raise it to build a short-clip corpus)
+P_SHORT = float(os.environ.get('TSA_P_SHORT', '0.10'))
+# probability of a paired two-speaker English ACC exchange (ATCO + pilot readback, or check-in + reply)
+P_EXCH = float(os.environ.get('TSA_P_EXCH', '0.06'))
 # optional per-scenario weight multipliers for English generation, e.g. TSA_SCEN_BOOST="LKAA:4,LKPR:2"
 SCEN_BOOST = {k: float(v) for k, v in (x.split(':') for x in os.environ.get('TSA_SCEN_BOOST', '').split(',') if ':' in x)}
+
+# Full ICAO 8.33 kHz / 25 kHz 3-digit channel decimal space (160 valid endings per MHz)
+_CHAN_833 = [f'{h}{s:02d}' for h in range(10)
+             for s in (0, 5, 10, 15, 25, 30, 35, 40, 50, 55, 60, 65, 75, 80, 85, 90)]
+# Common European 3-letter VOR/DME navaids (spelled out in NATO phonetics on ACC sectors)
+_VOR_3 = ['okg', 'okf', 'rak', 'vlm', 'hdo', 'tbv', 'ldz', 'ktc', 'cze', 'bln', 'dvr', 'sfd',
+          'bvo', 'wld', 'egg', 'top', 'taq', 'kas', 'mon', 'war', 'lux', 'civ', 'pas', 'tou', 'evx']
+_FAC_SUFFIX = (' radar', ' control', ' approach', ' center', ' centre')
+
+
+def _short_fac(name):
+    """Strip trailing 'radar'/'control'/'approach' from an ACC sector name ('praha radar' -> 'praha')."""
+    for suf in _FAC_SUFFIX:
+        if name.endswith(suf) and len(name) > len(suf):
+            return name[:-len(suf)]
+    return name
 
 
 def sample_wpt(sc, r, p_synth=0.18):
@@ -691,11 +709,21 @@ class Gen:
             if heavy:
                 t.append(('heavy', 'en', 'heavy'))
             return t
-        return dict(kind='airline', home=home, tel=tel, toks=toks, text=f'{tel} {num}{suffix}' + (' heavy' if heavy else ''))
 
-    def fl(self, lang, swiss, lo=40, hi=400):
+        def short_toks(lang, num=num, suffix=suffix):
+            t = self.digits(num, lang, allow_group=False)
+            if suffix:
+                t += self.letters(suffix, lang)
+            return t
+        return dict(kind='airline', home=home, tel=tel, toks=toks, short_toks=short_toks,
+                    text=f'{tel} {num}{suffix}' + (' heavy' if heavy else ''))
+
+    def fl(self, lang, swiss, lo=40, hi=400, allow_bare_level=False, passing=False):
         r = self.r
-        v = r.randrange(lo, hi + 1, 10)
+        if passing and lang == 'en' and r.random() < 0.4:
+            v = r.randint(lo, hi)                               # real passing readout (e.g. FL 252, 261, 372)
+        else:
+            v = r.randrange(lo, hi + 1, 10)
         s = f'{v:03d}' if v < 100 else str(v)
         if lang == 'fr':
             words = 'niveau'
@@ -703,10 +731,11 @@ class Gen:
                 return [('niveau', 'fr', 'niveau')] + [(fr_num(v, swiss), 'fr', fr_num(v, swiss))], v
             ds = s if v >= 100 else s.lstrip('0') if r.random() < 0.5 else s
             return [(words, 'fr', words)] + self.digits(ds, 'fr', swiss, allow_group=r.random() < 0.3), v
+        pre = 'level' if (allow_bare_level and r.random() < 0.30) else 'flight level'
         if v % 100 == 0 and r.random() < 0.7:
-            return [('flight level', 'en', 'flight level'), (en_num(v), 'en', en_num(v))], v
+            return [(pre, 'en', pre), (en_num(v), 'en', en_num(v))], v
         ds = s if v >= 100 else s.lstrip('0') if r.random() < 0.6 else s
-        return [('flight level', 'en', 'flight level')] + self.digits(ds, 'en', allow_group=False), v
+        return [(pre, 'en', pre)] + self.digits(ds, 'en', allow_group=False), v
 
     def altitude(self, lang, swiss):
         r = self.r
@@ -734,7 +763,7 @@ class Gen:
             return self.digits(str(v), 'fr', allow_group=False) + [('nœuds', 'fr', 'nœuds')]
         return self.digits(str(v), 'en', allow_group=False) + [('knots', 'en', 'knots')]
 
-    def freq(self, lang, swiss, unit=None):
+    def freq(self, lang, swiss, unit=None, readback=False):
         r = self.r
         if unit == 'gnd':
             mhz = 121 if r.random() < 0.8 else 122
@@ -746,17 +775,14 @@ class Gen:
             mhz = r.randint(119, 135)
         else:
             mhz = r.randint(118, 136)
-        # Include mandatory European 8.33 kHz channel spacing (~35%) alongside 25 kHz channels
-        if r.random() < 0.35:
-            k2 = r.choice(['005', '010', '015', '030', '035', '040', '055', '060', '080', '105', '115',
-                           '130', '155', '180', '205', '230', '255', '280', '305', '330', '405', '530',
-                           '605', '780', '805', '880', '905'])
+        # Full European 8.33 kHz / 25 kHz channel space; ACC ('ctl') almost always keeps all 3 decimal digits
+        k = r.choice(_CHAN_833)
+        if unit == 'ctl' and lang == 'en':
+            k2 = k if r.random() < 0.92 else (k.rstrip('0') or '0')
+        elif k.endswith('0') and r.random() < 0.45:
+            k2 = k.rstrip('0') or '0'
         else:
-            k = r.choice(['000', '050', '100', '125', '150', '175', '200', '250', '275', '300', '325', '350', '400', '450', '500',
-                          '525', '550', '600', '625', '650', '700', '725', '750', '800', '825', '850', '900', '950', '975'])
-            k2 = k.rstrip('0') if r.random() < 0.6 else k
-            if not k2:
-                k2 = '0'
+            k2 = k
         if lang == 'fr':
             dec = r.choice(['décimale', 'décimale', 'décimal', 'virgule'])
             if r.random() < 0.5:
@@ -765,8 +791,13 @@ class Gen:
                 right = fr_num(int(k2), swiss) if kk is not None and not k2.startswith('0') else ' '.join(FR_DIG[int(c)] for c in k2)
                 return [(f'{left} {dec} {right}', 'fr', f'{left} {dec} {right}')]
             return self.digits(str(mhz), 'fr', allow_group=False) + [(dec, 'fr', dec)] + self.digits(k2, 'fr', allow_group=False)
-        dec = r.choices(['decimal', 'point', ''], weights=[60, 25, 15])[0]
-        out = self.digits(str(mhz), 'en', allow_group=False, allow_double=False)
+        if readback:
+            dec = r.choices(['', 'decimal', 'point'], weights=[75, 20, 5])[0]
+        else:
+            dec = r.choices(['decimal', '', 'point'], weights=[68, 25, 7])[0]
+        # Pilots frequently drop the leading '1' on European VHF readbacks (e.g. 'three three three nine zero')
+        mhz_s = str(mhz)[1:] if (readback and len(k2) == 3 and r.random() < (0.34 if not dec else 0.08)) else str(mhz)
+        out = self.digits(mhz_s, 'en', allow_group=False, allow_double=False)
         if dec:
             out.append((dec, 'en', dec))
         return out + self.digits(k2, 'en', allow_group=False, allow_double=False)
@@ -829,6 +860,46 @@ class Gen:
     def wpt(self, sc):
         return sample_wpt(sc, self.r, p_synth=0.18)
 
+    def wpt_toks(self, sc, lang='en', p_vor=0.14):
+        """Return waypoint tokens; in English occasionally a 3-letter NATO-spelled VOR/navaid fix."""
+        r = self.r
+        if lang == 'en' and r.random() < p_vor:
+            code = r.choice(_VOR_3) if r.random() < 0.7 else ''.join(r.choice('abcdefghjklmnopqrstuvwxyz') for _ in range(3))
+            return self.letters(code, 'en')
+        w = self.wpt(sc)
+        return [(w, lang, w)]
+
+    def rate_toks(self, climb=None, compact=False):
+        """Return spoken vertical-rate tokens (e.g. 'fifteen hundred or more', 'rate of climb one thousand or more')."""
+        r = self.r
+        val = r.choice(['one thousand', 'one thousand five hundred', 'fifteen hundred', 'two thousand', 'five hundred', 'two thousand five hundred'])
+        cmp = r.choice(['or more', 'or greater'])
+        if compact:
+            c = r.choice(['bare', 'bare_fpm', 'min', 'rate_of', 'at_rate'])
+        else:
+            c = r.choice(['bare', 'rate_of', 'rate_fpm', 'min', 'at_rate', 'keep', 'given'])
+        if c == 'bare':
+            txt = f'{val} {cmp}'
+        elif c == 'bare_fpm':
+            txt = f'{val} feet per minute {cmp}'
+        elif c == 'min':
+            txt = r.choice([f'minimum rate {val}', f'rate {val} minimum', f'{val} minimum'])
+        elif c == 'at_rate':
+            fpm = ' feet per minute' if r.random() < 0.35 else ''
+            txt = f'at rate {val}{fpm} {cmp}'
+        elif c == 'given':
+            txt = 'given rate'
+        else:
+            kind = 'climb' if climb is True else ('descent' if climb is False else r.choice(['climb', 'descent']))
+            if c == 'keep':
+                txt = f'keep rate of {kind} {val} {cmp}'
+            elif c == 'rate_of':
+                fpm = ' feet per minute' if r.random() < 0.3 else ''
+                txt = f'rate of {kind} {val}{fpm} {cmp}'
+            else:
+                txt = f'rate {val} feet per minute {cmp}'
+        return [(txt, 'en', txt)]
+
     def facility(self, sc, key, lang):
         fac = sc['fac'].get(key) or sc['fac'].get('twr')
         name = fac[1] if lang == 'fr' and fac[1] else fac[0]
@@ -865,8 +936,11 @@ class Gen:
         meta['code_switch'] = len(langs - {lang}) > 0
         return u, meta
 
-    def _cs(self, u, cs, lang):
-        u.extend(cs['toks'](lang))
+    def _cs(self, u, cs, lang, allow_abbrev=False):
+        if allow_abbrev and lang == 'en' and cs.get('short_toks'):
+            u.extend(cs['short_toks'](lang))
+        else:
+            u.extend(cs['toks'](lang))
 
     def _compose(self, u, sc, cs, lang, role, swiss):
         r = self.r
@@ -874,7 +948,9 @@ class Gen:
         loc = _LOC_GREET.get(sc['country'], 'en')
         if lang == 'en' and r.random() < P_SHORT:
             return self._minimal(u, sc, cs, role)
-        if lang == 'en' and r.random() < (0.8 if sc.get('acc') else 0.1):
+        if lang == 'en' and r.random() < P_EXCH:
+            return self._enroute_exchange(u, sc, cs)
+        if lang == 'en' and r.random() < (0.82 if sc.get('acc') else 0.18):
             return self._enroute(u, sc, cs, role)
         opts = ['climb', 'descend', 'heading', 'direct', 'contact', 'land', 'takeoff', 'lineup', 'taxi', 'squawk',
                 'approach', 'speed', 'initial', 'clearance', 'traffic', 'short', 'misc']
@@ -1043,161 +1119,336 @@ class Gen:
 
     # ------------------------------------------------------------ minimal turns (0.5-2 s), English only
     def _minimal(self, u, sc, cs, role):
-        """Callsign-centred 1-4 word transmissions, the shortest and hardest clips on real frequencies."""
+        """Short 1-5 word transmissions: callsign-only, bare acks/greetings, bare freq/level/route fragments."""
         r = self.r
-        C = lambda: self._cs(u, cs, 'en')
+        C = lambda abbrev=False: self._cs(u, cs, 'en', allow_abbrev=abbrev)
         P = lambda *o: r.choice(o)
         fac = sc['fac'].get('ctl', sc['fac']['twr'])[0]
+        sfac = _short_fac(fac) if r.random() < 0.7 else fac
         if role == 'atco':
-            c = P('cs', 'cs_ack', 'cs_ack', 'cs_q', 'fac')
+            c = P('cs', 'cs_ack', 'cs_q', 'fac', 'bare_ack', 'bare_inst', 'fac_rc')
             if c == 'cs':
-                C()
+                C(abbrev=r.random() < 0.15)
             elif c == 'cs_ack':
-                C(); u.brk().w(P('roger', 'correct', 'go ahead', 'radar contact', 'identified', 'thank you', 'bye bye',
-                                  'good day', 'standby', 'affirm', 'negative', 'check', 'thanks'))
+                C(abbrev=r.random() < 0.1); u.brk().w(P('roger', 'correct', 'go ahead', 'radar contact', 'identified',
+                                                        'thank you', 'bye bye', 'good day', 'standby', 'roger standby',
+                                                        'affirm', 'negative', 'check', 'thanks', 'approved'))
             elif c == 'cs_q':
-                C(); u.brk().w(P('say again', 'say again callsign', 'confirm', 'how do you read', 'radio check'))
+                C(); u.brk().w(P('say again', 'say again callsign', 'confirm', 'how do you read', 'radio check', 'request'))
+            elif c == 'fac':
+                C(); u.brk().extend(Utt('en').w(sfac).toks)
+            elif c == 'bare_ack':
+                u.w(P('roger', 'correct', 'standby', 'go ahead', 'welcome', 'approved', 'roger standby', 'affirm bye bye',
+                      'thank you', 'call you shortly', 'negative', 'good day'))
+            elif c == 'fac_rc':
+                if r.random() < 0.6:
+                    u.extend(Utt('en').w(_short_fac(fac)).toks).w(P('roger', 'radar contact', 'hello radar contact'))
+                else:
+                    u.w(P('good morning', 'good afternoon', 'good evening')).w('radar contact')
             else:
-                C(); u.brk().extend(Utt('en').w(fac).toks)
+                k = P('fl', 'dir', 'sq', 'freq', 'req')
+                if k == 'fl':
+                    u.w(P('confirm', 'negative cleared', 'climb', 'descend')).extend(self.fl('en', False, 100, 400, allow_bare_level=True)[0])
+                elif k == 'dir':
+                    u.w(P('and proceed direct', 'proceed', 'direct')).extend(self.wpt_toks(sc, 'en'))
+                    if r.random() < 0.3:
+                        u.w('then').w(self.wpt(sc))
+                elif k == 'sq':
+                    u.extend(self.squawk('en'))
+                elif k == 'freq':
+                    u.w(P('confirm', 'negative', '')).extend(self.freq('en', False, 'ctl', readback=r.random() < 0.4))
+                    if r.random() < 0.35:
+                        u.w(P('bye bye', 'good bye'))
+                else:
+                    u.w(P('and report requested flight level', 'confirm requested descent', 'confirm requested level'))
             return 'minimal_atco'
-        c = P('cs', 'ack_cs', 'ack_cs', 'fac_cs', 'cs_ack')
+        c = P('cs', 'ack_cs', 'fac_cs', 'cs_ack', 'bare_ack', 'bare_freq', 'bare_rb', 'fac_only')
         if c == 'cs':
-            C()
+            C(abbrev=r.random() < 0.35)
+            if r.random() < 0.35:
+                u.w(P('bye bye', 'good bye', 'good day', 'thank you'))
         elif c == 'ack_cs':
             u.w(P('roger', 'wilco', 'roger thank you', 'thank you', 'thanks', 'copied', 'affirm', 'negative', 'standby',
-                  'good day', 'bye bye', 'will do', 'with you', 'say again')).brk(); C()
+                  'good day', 'bye bye', 'will do', 'with you', 'say again')).brk(); C(abbrev=r.random() < 0.3)
         elif c == 'fac_cs':
-            u.extend(Utt('en').w(fac).toks).w(P('', '', 'hello', 'good morning', 'good day')).brk(); C()
+            u.extend(Utt('en').w(sfac).toks).w(P('', 'hello', 'good morning', 'good evening', 'good afternoon', 'good day')).brk()
+            C(abbrev=r.random() < 0.15)
+        elif c == 'cs_ack':
+            C(abbrev=r.random() < 0.25); u.brk().w(P('roger', 'wilco', 'with you', 'standing by', 'ready', 'go ahead', 'bye bye', 'good bye'))
+        elif c == 'bare_ack':
+            u.w(P('roger', 'wilco', 'thank you', 'thanks', 'ok', 'affirm', 'negative', 'standby', 'bye bye', 'good bye', 'correction'))
+        elif c == 'bare_freq':
+            u.extend(self.freq('en', False, 'ctl', readback=True))
+            if r.random() < 0.55:
+                u.w(P('bye bye', 'good bye', 'bye', 'thank you', 'good day'))
+        elif c == 'fac_only':
+            u.extend(Utt('en').w(sfac).toks).w(P('', 'hello', 'good morning', 'good evening', 'good afternoon', 'good day'))
         else:
-            C(); u.brk().w(P('roger', 'wilco', 'with you', 'standing by', 'ready', 'go ahead'))
+            k = P('dir', 'fl', 'sq', 'inb')
+            if k == 'dir':
+                u.w(P('direct', 'direct to', 'proceed to')).extend(self.wpt_toks(sc, 'en'))
+            elif k == 'inb':
+                u.w('inbound').extend(self.wpt_toks(sc, 'en'))
+            elif k == 'sq':
+                u.extend(self.squawk('en')[1:])
+            else:
+                u.w(P('climbing', 'descending', '')).extend(self.fl('en', False, 100, 400, allow_bare_level=True)[0])
         return 'minimal_pilot'
 
     # ------------------------------------------------------------ en-route (ACC) radiotelephony, English only
     def _enroute(self, u, sc, cs, role):
-        """Area-control exchanges as heard on a busy European radar sector: level constraints (reach ... by),
-        requested levels, own navigation, hand-offs, ride reports, and the informal courtesy talk around them."""
+        """Area-control exchanges as heard on a busy European radar sector: bare sector names, radar contact,
+        level & rate constraints, 5-/6-digit frequency readbacks, NATO VORs, and informal courtesy talk."""
         r = self.r
-        C = lambda: self._cs(u, cs, 'en')
-        def F(lo=60, hi=410):
-            t, v = self.fl('en', False, lo, hi)
-            return (t[1:] if r.random() < 0.08 else t), v    # 'flight level' sometimes dropped on a busy sector
+        C = lambda abbrev=False: self._cs(u, cs, 'en', allow_abbrev=abbrev)
+
+        def F(lo=60, hi=410, passing=False, bare_prob=0.18):
+            t, v = self.fl('en', False, lo, hi, allow_bare_level=True, passing=passing)
+            return (t[1:] if r.random() < bare_prob else t), v
+
         W = lambda: self.wpt(sc)
+        WT = lambda p_vor=0.14: self.wpt_toks(sc, 'en', p_vor=p_vor)
         P = lambda *opts: r.choice(opts)
         own = sc['fac'].get('ctl', sc['fac']['twr'])[0]
         nxt = sc.get('nxt') or [sc['fac'].get(k, sc['fac']['twr'])[0] for k in ('app', 'ctl', 'twr')]
+        S = lambda name, p_bare=0.72: _short_fac(name) if r.random() < p_bare else name
+        own_call = lambda p_bare=0.72: ('prague' if (sc['country'] == 'cz' and r.random() < 0.08) else S(own, p_bare))
         n_min = lambda: P('two', 'three', 'five', 'ten', 'one', 'four', 'fifteen', 'a few')
         tod = P('good morning', 'good afternoon', 'good evening', 'hello', 'good day')
         bye = lambda: P('good bye', 'bye bye', 'bye', 'good day', 'have a nice flight', 'have a nice day', 'see you',
                         'thank you good bye', 'thanks bye', 'nice flight', 'cheers')
 
-        def fac_freq(name):
-            u.extend(Utt('en').w(name).toks)
-            if r.random() < 0.85:
-                if r.random() < 0.3:
+        def fac_freq(name, readback=False, p_bare=0.75):
+            u.extend(Utt('en').w(S(name, p_bare)).toks)
+            if r.random() < 0.9:
+                if r.random() < 0.15:
                     u.w('on')
-                u.extend(self.freq('en', False, 'ctl'))
+                u.extend(self.freq('en', False, 'ctl', readback=readback))
 
-        def level_clause(climb):
-            t, v = F(80, 300) if climb else F(150, 410)
-            lo, hi = (v + 10, 410) if climb else (60, v - 10)
-            t2, v2 = F(lo, hi) if lo <= hi else (t, v)
+        def level_clause(climb, passing=False):
+            t, v = F(80, 300, passing=passing, bare_prob=0.28) if climb else F(150, 410, passing=passing, bare_prob=0.28)
+            lo, hi = (min(v + 10, 410), 410) if climb else (60, max(v - 10, 60))
+            lo = (lo // 10) * 10
+            hi = (hi // 10) * 10
+            t2, v2 = F(lo, hi, bare_prob=0.35) if lo <= hi else (t, v)
             return t, t2
 
         if role == 'atco':
             sub = r.choices(['level', 'reach', 'route', 'handoff', 'ident', 'expect', 'reqlvl', 'speed', 'traffic',
-                             'ride', 'courtesy', 'check'], weights=[16, 10, 14, 14, 8, 6, 6, 5, 5, 3, 5, 8])[0]
-            C(); u.brk()
+                             'ride', 'courtesy', 'check'], weights=[15, 9, 13, 16, 15, 6, 5, 4, 4, 2, 4, 7])[0]
+            # Occasional greeting before callsign on ident, or callsign-less follow-up on short clearances
+            if sub == 'ident' and r.random() < 0.14:
+                u.w(P('good morning', 'good afternoon', 'good evening', 'hello')).brk()
+                C(); u.brk()
+            elif sub in ('level', 'route', 'handoff') and r.random() < 0.10:
+                if r.random() < 0.4:
+                    u.w(P('roger', 'and'))
+            elif sub == 'check' and r.random() < 0.12:
+                pass
+            else:
+                C(abbrev=r.random() < 0.05); u.brk()
+
             if sub == 'ident':
-                if r.random() < 0.6:
-                    u.extend(Utt('en').w(own).toks)
-                u.w(P(tod, '', '')).w(P('radar contact', 'identified', 'radar identified', 'radar contact identified', ''))
-                if r.random() < 0.7:
-                    u.brk().w(P('climb', 'descend', 'maintain', 'continue climb', 'continue descent', 'climb to', 'descend to')).extend(F()[0])
-                if r.random() < 0.3:
-                    u.brk().w(P('proceed direct', 'continue direct', 'cleared direct', 'direct')).w(W())
+                f_mode = r.choices(['fac_greet_rc', 'fac_rc', 'greet_fac_rc', 'greet_rc', 'fac_only'],
+                                   weights=[38, 32, 12, 14, 4])[0]
+                if f_mode == 'fac_greet_rc':
+                    u.extend(Utt('en').w(S(own, 0.78)).toks).w(P('hello', 'good morning', 'good afternoon', 'good evening', 'good day', 'morning')).w('radar contact')
+                elif f_mode == 'fac_rc':
+                    u.extend(Utt('en').w(_short_fac(own)).toks).w(P('radar contact', 'radar contact', 'identified'))
+                elif f_mode == 'greet_fac_rc':
+                    u.w(P('hello', 'good morning', 'good evening', 'good afternoon')).extend(Utt('en').w(_short_fac(own)).toks).w('radar contact')
+                elif f_mode == 'greet_rc':
+                    u.w(P('hello', 'good morning', 'good afternoon', 'good evening')).w('radar contact')
+                else:
+                    id_w = P('identified', 'radar identified', 'go ahead', 'standby')
+                    u.extend(Utt('en').w(_short_fac(own) if id_w.startswith('radar') else S(own, 0.7)).toks).w(id_w)
+                act = r.choices(['none', 'lvl', 'dir', 'sq', 'sq_lvl', 'standby', 'turn', 'after'],
+                                weights=[16, 36, 16, 10, 8, 7, 4, 3])[0]
+                if act in ('sq', 'sq_lvl'):
+                    u.brk().w(P('', '', 'new')).extend(self.squawk('en'))
+                if act in ('lvl', 'sq_lvl'):
+                    climb = r.random() < 0.55
+                    u.brk().w(P('climb', 'climb to', 'continue climb') if climb else P('descend', 'descend to', 'continue descent')).extend(F()[0])
+                    ex = r.random()
+                    if ex < 0.15:
+                        u.brk().w(P('level by', 'reach level by', 'to be level by')).w(W())
+                    elif ex < 0.28:
+                        u.brk().extend(self.rate_toks(climb=climb))
+                    elif ex < 0.40:
+                        u.brk().w(P('and confirm requested cruising level', 'and confirm requested flight level', 'and report requested level'))
+                    elif ex < 0.50:
+                        u.brk().w(P('proceed direct', 'direct')).extend(WT())
+                elif act == 'dir':
+                    u.brk().w(P('proceed direct', 'proceed direct to', 'proceed to', 'cleared direct', 'direct', 'direct to')).extend(WT())
+                elif act == 'standby':
+                    u.brk().w(P('standby for climb', 'standby for further climb', 'standby for descent',
+                                'call you for higher shortly standby', "i'll call you back", "i'll call you shortly"))
+                elif act == 'turn':
+                    deg = P('one zero', 'one five', 'two zero', 'ten', 'fifteen', 'twenty')
+                    u.brk().w(P('turn left', 'turn right')).w(deg).w('degrees').w(P('for spacing', 'due traffic', ''))
+                elif act == 'after':
+                    u.brk().w('after').extend(WT()).w(P('proceed direct', 'direct')).w(W())
                 return 'enroute_ident'
             if sub in ('level', 'reach'):
                 climb = r.random() < 0.5
                 t, _ = F(200, 410) if climb else F(70, 340)
+                if sub == 'reach':
+                    rm = P('when_ready', 'before_pass', 'level_by', 'cross_at', 'wpt_at')
+                    if rm == 'when_ready':
+                        u.w('when ready').w(P('descend', 'descend to')).extend(t).brk().w(P('reach level by', 'to be level by', 'level by')).w(W())
+                    elif rm == 'before_pass':
+                        u.w(P('reach', 'descend to reach', 'climb to reach')).extend(t).w(P('before passing', 'by', 'before', 'abeam')).w(W())
+                    elif rm == 'cross_at':
+                        u.w('cross').w(W()).w('at').extend(t).w(P('', 'or above', 'or below'))
+                    elif rm == 'wpt_at':
+                        u.w(P('descend', 'descend to') if not climb else P('climb', 'climb to')).extend(t).brk().w(W()).w('at level')
+                    else:
+                        u.w(P('climb', 'climb to') if climb else P('descend', 'descend to')).extend(t).brk()
+                        rw = P('to reach', 'reach', 'to be level', 'level by', 'to be level at')
+                        u.w(rw)
+                        if rw in ('to reach', 'reach', 'to be level'):
+                            if r.random() < 0.4:
+                                u.extend(t[1:] if rw == 'to be level' else t)
+                            u.w(P('by', 'before', 'at', 'abeam'))
+                        u.w(W()).w(P('', '', 'or above', 'or below', 'at the latest'))
+                    return 'enroute_reach'
                 u.w(P('climb', 'climb to', 'continue climb', 'climb now') if climb else
                     P('descend', 'descend to', 'continue descent', 'descend now'))
                 u.extend(t)
-                if sub == 'reach':
-                    u.brk().w(P('to reach', 'reach', 'to be level', 'level'))
-                    if r.random() < 0.4:
-                        u.extend(t)
-                    u.w(P('by', 'by', 'before', 'abeam')).w(W())
-                    if r.random() < 0.25:
-                        u.w(P('or above', 'or below', 'at the latest'))
-                elif r.random() < 0.45:
-                    u.brk().w(P('rate one thousand feet per minute or greater', 'rate two thousand feet per minute or more',
-                                'expedite', 'when ready', 'now', 'no rate restriction', 'at your discretion',
+                ex = r.random()
+                if ex < 0.30:
+                    u.brk().extend(self.rate_toks(climb=climb))
+                elif ex < 0.44:
+                    u.brk().w(P('expedite', 'when ready', 'now', 'no rate restriction', 'at your discretion',
                                 'level change at pilots discretion', 'initially', 'due traffic', 'for separation',
                                 'stop climb at' if climb else 'stop descent at'))
                     if u.toks[-1][0].startswith('stop'):
                         u.extend(F()[0])
-                if r.random() < 0.15:
+                elif ex < 0.56:
+                    u.brk().w('and contact'); fac_freq(r.choice(nxt))
+                    if r.random() < 0.5:
+                        u.brk().w(bye())
+                elif ex < 0.64:
+                    u.brk().extend(self.squawk('en'))
+                elif ex < 0.72:
+                    u.brk().w(P('direct', 'proceed direct', 'proceed to')).extend(WT())
+                elif ex < 0.78 and not climb:
+                    u.brk().w('speed').extend(self.speed('en', False))
+                elif ex < 0.86:
                     u.brk().w('report').w(P('reaching', 'passing', 'leaving', 'approaching')).extend(F()[0])
-                return 'enroute_' + sub
+                return 'enroute_level'
             if sub == 'route':
-                c = P('direct', 'after', 'present', 'own', 'turn', 'resume', 'track')
+                c = P('direct', 'proceed_to', 'after', 'present', 'own', 'turn', 'resume', 'track', 'direct_handoff')
                 if c == 'direct':
-                    u.w(P('proceed direct', 'proceed direct to', 'cleared direct', 'direct', 'route direct', 'continue direct',
-                          'when able direct', 'fly direct')).w(W())
-                    if r.random() < 0.3:
+                    u.w(P('proceed direct', 'proceed direct to', 'cleared direct', 'direct', 'direct to', 'route direct', 'continue direct',
+                          'when able direct', 'fly direct')).extend(WT())
+                    if r.random() < 0.28:
                         u.w(P('then', 'and then', 'after that')).w(W())
+                    elif r.random() < 0.08:
+                        w = W()
+                        if w.isalpha() and len(w) == 5:
+                            u.brk().w(w).extend(self.letters(w, 'en'))
+                elif c == 'proceed_to':
+                    u.w(P('proceed to', 'proceed to', 'proceed')).extend(WT(p_vor=0.25))
+                    if r.random() < 0.25:
+                        u.w('then').w(W())
+                elif c == 'direct_handoff':
+                    u.w(P('proceed direct', 'direct', 'proceed to')).extend(WT()).brk()
+                    u.w(P('contact', 'and contact')); fac_freq(r.choice(nxt))
+                    if r.random() < 0.5:
+                        u.brk().w(bye())
                 elif c == 'after':
-                    u.w('after').w(W()).w(P('direct', 'proceed direct', 'route direct')).w(W())
+                    u.w(P('after', 'after passing')).extend(WT()).w(P('direct', 'proceed direct', 'proceed to', 'route direct')).w(W())
                 elif c == 'present':
                     u.w(P('continue present heading', 'fly present heading', 'maintain present heading', 'continue on present course',
                           'continue present course', 'report heading', 'report your heading'))
+                    if r.random() < 0.25:
+                        u.w(P('due traffic', 'for spacing'))
                 elif c == 'own':
-                    u.w(P('resume own navigation', 'own navigation', 'resume own navigation direct', 'resume navigation direct'))
-                    if u.toks[-1][0].endswith('direct'):
-                        u.w(W())
+                    ow = P('resume own navigation', 'own navigation', 'resume own navigation direct', 'resume navigation direct')
+                    u.w(ow)
+                    if ow.endswith('direct'):
+                        u.extend(WT())
                 elif c == 'turn':
                     u.w(P('turn left', 'turn right'))
-                    if r.random() < 0.5:
-                        u.w('by').w(P('ten', 'twenty', 'fifteen', 'thirty', 'five')).w('degrees')
+                    if r.random() < 0.55:
+                        if r.random() < 0.45:
+                            u.w('by')
+                        u.w(P('ten', 'twenty', 'fifteen', 'thirty', 'five', 'one zero', 'one five', 'two zero')).w('degrees')
                     else:
-                        u.w('heading').extend(self.heading('en')[0])
-                    u.w(P('', 'due traffic', 'for spacing', 'for separation', 'vectoring for', ''))
-                    if u.toks[-1][0] == 'vectoring for':
+                        u.w(P('heading', 'radar heading')).extend(self.heading('en')[0])
+                    tv = P('', 'due traffic', 'for spacing', 'for separation', 'vectoring for', '')
+                    if tv:
+                        u.w(tv)
+                    if tv == 'vectoring for':
                         u.w(P('ils approach runway', 'separation')).w(P('two four', 'zero six', ''))
                 elif c == 'resume':
-                    u.w('when able').w(P('direct', 'proceed direct', 'resume own navigation direct')).w(W())
+                    u.w('when able').w(P('direct', 'proceed direct', 'proceed to', 'resume own navigation direct')).extend(WT())
                 else:
-                    u.w(P('fly heading', 'continue heading')).extend(self.heading('en')[0]).w(P('', 'and report', 'until advised'))
+                    u.w(P('fly heading', 'continue heading', 'radar heading')).extend(self.heading('en')[0]).w(P('', 'and report', 'until advised'))
                 return 'enroute_route'
             if sub == 'handoff':
                 pre = r.random()
-                if pre < 0.2:
+                if pre < 0.14:
                     u.w(P('when passing', 'leaving', 'reaching')).extend(F()[0])
-                u.w(P('contact', 'contact', 'call', 'now contact', 'for further climb contact', 'for further descent contact', 'monitor'))
-                fac_freq(r.choice(nxt))
-                if r.random() < 0.6:
+                elif pre < 0.24:
+                    u.w(P('for higher level', 'for further climb', 'for further descent', 'for descent'))
+                    if r.random() < 0.5:
+                        fac_freq(r.choice(nxt))
+                        if r.random() < 0.6:
+                            u.brk().w(bye())
+                        return 'enroute_handoff'
+                hm = r.random()
+                if hm < 0.08:
+                    u.w('call me on').extend(self.freq('en', False, 'ctl'))
+                elif hm < 0.14:
+                    u.w('check it with'); fac_freq(r.choice(nxt))
+                elif hm < 0.22:
+                    fac_freq(r.choice(nxt))                             # bare '<fac> <freq>' without 'contact'
+                else:
+                    u.w(P('contact', 'contact', 'contact', 'call', 'now contact', 'monitor'))
+                    fac_freq(r.choice(nxt))
+                if r.random() < 0.65:
                     u.brk().w(bye())
                 return 'enroute_handoff'
             if sub == 'expect':
-                u.w(P('maintain', 'maintain', 'continue at', 'stay at')).extend(F()[0]).brk()
-                u.w(P('expect higher', 'expect lower', 'expect higher level', 'expect descent', 'expect climb', 'higher level',
-                      'further climb', 'further descent')).w(P('in', 'in about', 'after', 'in approximately'))
-                if u.toks[-1][0] == 'after':
-                    u.w(W())
+                em = r.random()
+                if em < 0.22:
+                    u.extend(F(250, 410)[0]).w(P('is not available due to traffic', 'is not available due to slower traffic in front',
+                                                 'is occupied due to opposite traffic', 'with delay because of crossing traffic'))
+                elif em < 0.40:
+                    u.w(P('next climb in', 'expect higher in', 'further climb in')).w(n_min()).w('minutes')
+                elif em < 0.55:
+                    u.w("i'll send you in").w(P('one or two', 'two or three', 'a few')).w('minutes to').extend(Utt('en').w(S(r.choice(nxt), 0.85)).toks).w(P('and you will be released', ''))
+                elif em < 0.68:
+                    u.w('you may expect').extend(self.rwy(sc, 'en'))
                 else:
-                    u.w(n_min()).w('minutes')
-                if r.random() < 0.3:
-                    u.w(P('due traffic', 'due crossing traffic', 'i will call you back', "i'll call you back", 'call you back'))
+                    u.w(P('maintain', 'maintain', 'continue at', 'stay at')).extend(F()[0]).brk()
+                    ew = P('in', 'in about', 'after', 'in approximately')
+                    u.w(P('expect higher', 'expect lower', 'expect higher level', 'expect descent', 'expect climb', 'higher level',
+                          'further climb', 'further descent')).w(ew)
+                    if ew == 'after':
+                        u.w(W())
+                    else:
+                        u.w(n_min()).w('minutes')
+                    if r.random() < 0.35:
+                        u.w(P('due traffic', 'due crossing traffic', 'because of traffic', 'i will call you back', "i'll call you back", 'call you shortly'))
                 return 'enroute_expect'
             if sub == 'reqlvl':
-                u.w(P('say requested level', 'what is your requested level', 'say your requested flight level', 'is flight level',
-                      'confirm requested level', 'what is your final level', 'say cruising level', 'request your cruising level'))
-                if u.toks[-1][0] == 'is flight level':
-                    u.toks[-1] = ('is', 'en', 'is')
-                    u.extend(F(200, 410)[0]).w(P('acceptable', 'available for you', 'ok for you'))
+                rq = P('say requested level', 'what is your requested level', 'what is your requested cruising level',
+                       'confirm requested cruising level', 'confirm requested flight level', 'say your requested flight level',
+                       'is flight level', 'confirm requested level', 'what is your final level', 'say cruising level',
+                       'report requested flight level', 'request your cruising level')
+                if rq == 'is flight level':
+                    u.w('is').extend(F(200, 410, bare_prob=0.0)[0]).w(P('acceptable', 'available for you', 'ok for you'))
+                else:
+                    u.w(rq)
                 return 'enroute_reqlvl'
             if sub == 'speed':
-                u.w(P('maintain', 'keep', 'reduce', 'increase')).extend(self.speed('en', False))
+                if r.random() < 0.25:
+                    u.extend(self.rate_toks(climb=None))
+                    return 'enroute_speed'
+                u.w(P('maintain', 'keep', 'reduce', 'increase', 'speed')).extend(self.speed('en', False))
                 u.w(P('or greater', 'or more', 'or less', 'or above', '', 'until further advised'))
                 if r.random() < 0.35:
                     u.brk().w(P('high speed approved', 'no speed restriction', 'speed your discretion', 'resume normal speed',
@@ -1223,170 +1474,357 @@ class Gen:
                     u.extend(F()[0])
                 return 'enroute_ride'
             if sub == 'courtesy':
-                u.w(P('thank you very much', "you're welcome", 'no problem', 'thank you for your cooperation', 'sorry for the delay',
-                      'sorry about that', 'thanks for your help', "that's correct", "it's correct", 'yes', 'yes sir', 'ok', 'roger that',
-                      'yeah', "that's fine", 'no change', 'no news', 'unfortunately not', 'not yet', 'maybe later', 'later'))
+                u.w(P('thank you very much', "you're welcome", 'welcome', 'no problem', 'thank you for your cooperation',
+                      'sorry for the delay', 'sorry about that', 'thanks for your help', "that's correct", "it's correct",
+                      'yes', 'yes sir', 'ok', 'roger that', 'yeah', "that's fine", 'no change', 'no news',
+                      'unfortunately not', 'not yet', 'maybe later', 'later', 'approved'))
                 if r.random() < 0.3:
                     u.brk().w(bye())
                 return 'enroute_courtesy'
             # check / short ATC replies
-            u.w(P('check', 'roger', 'copied', 'thank you', 'standby', 'stand by for higher', 'call you back', "i'll call you back",
-                  'say again', 'say again your callsign', 'correction', 'disregard', 'affirm', 'negative', 'unable due traffic',
-                  'unable at the moment', 'no higher level available', 'squawk ident', 'recycle squawk', 'check squawk',
-                  'confirm squawk', 'say heading', 'say speed', 'say present level', 'confirm level', 'radio check',
-                  'read you five', 'loud and clear', 'say again please', 'go ahead', 'pass your message'))
-            if u.toks[-1][0] in ('recycle squawk', 'confirm squawk') or (u.toks[-1][0] == 'check squawk' and r.random() < 0.5):
-                u.toks.pop(); u.extend(self.squawk('en'))
+            ch = P('check', 'roger', 'roger standby', 'copied', 'thank you', 'standby', 'standby for climb', 'stand by for higher',
+                   'call you back', "i'll call you back", 'call you shortly', 'say again', 'say again your callsign',
+                   'check your radio please', 'confirm it was', 'correction', 'disregard', 'affirm', 'negative',
+                   'unable due traffic', 'unable at the moment', 'no higher level available', 'squawk ident', 'new squawk',
+                   'recycle squawk', 'check squawk', 'confirm squawk', 'say heading', 'say speed', 'say present level',
+                   'confirm level', 'radio check', 'read you five', 'loud and clear', 'say again please', 'go ahead', 'pass your message')
+            if ch in ('recycle squawk', 'confirm squawk', 'new squawk') or (ch == 'check squawk' and r.random() < 0.5):
+                if ch == 'new squawk':
+                    u.w('new')
+                u.extend(self.squawk('en'))
+            elif ch == 'confirm it was':
+                u.toks.clear(); u.w('confirm it was'); C()
+            else:
+                u.w(ch)
             return 'enroute_check'
 
         # ---------------------------------------------------------------- pilot side
         sub = r.choices(['initial', 'reach', 'readback', 'request', 'reply', 'report', 'bye', 'ride'],
-                        weights=[16, 6, 26, 12, 12, 10, 12, 4])[0]
+                        weights=[20, 6, 32, 11, 9, 9, 9, 4])[0]
         if sub == 'initial':
-            if r.random() < 0.85:
-                u.extend(Utt('en').w(own if r.random() < 0.8 else r.choice(nxt)).toks)
-            if r.random() < 0.8:
-                u.w(P(tod, '', 'hello')).brk()
-            C(); u.brk()
-            st = P('level', 'climb', 'descent', 'passing', 'approaching', 'leaving')
-            if st == 'level':
-                u.w(P('flight level', 'maintaining', 'level', 'cruising', 'cruising level', 'at', 'we are at', "we're at", 'with you at', 'we are maintaining'))
-                if u.toks[-1][0].endswith('flight level'):
-                    u.toks.pop()
-                u.extend(F()[0])
+            gm = r.choices(['fac_greet_cs', 'fac_cs_greet', 'greet_fac_cs', 'fac_cs', 'cs_only'],
+                           weights=[52, 12, 10, 18, 8])[0]
+            fac_s = own_call(0.70) if r.random() < 0.85 else S(r.choice(nxt), 0.70)
+            if gm == 'fac_greet_cs':
+                u.extend(Utt('en').w(fac_s).toks).w(P('good morning', 'good afternoon', 'good evening', 'good day', 'hello')).brk(); C(); u.brk()
+            elif gm == 'fac_cs_greet':
+                u.extend(Utt('en').w(fac_s).toks); C(); u.w(P('good morning', 'good evening', 'good afternoon', 'good day')).brk()
+            elif gm == 'greet_fac_cs':
+                u.w(P('hello', 'good morning', 'good evening', 'good afternoon')).extend(Utt('en').w(fac_s).toks).brk(); C(); u.brk()
+            elif gm == 'fac_cs':
+                u.extend(Utt('en').w(fac_s).toks).brk(); C(); u.brk()
+            else:
+                C(); u.brk()
+            st = P('level', 'climb', 'descent', 'passing', 'out_of', 'approaching', 'checking_in')
+            if st == 'checking_in':
+                u.w('checking in')
+                if r.random() < 0.45:
+                    u.extend(F(100, 410, bare_prob=0.15)[0])
+            elif st == 'level':
+                lw = P('', 'maintaining', 'is', 'cruising', 'cruising level', 'at', 'we are at', "we're at", 'with you at', 'we are maintaining')
+                if lw:
+                    u.w(lw)
+                u.extend(F(100, 410, bare_prob=(1.0 if lw.endswith('level') else 0.12))[0])
+            elif st == 'out_of':
+                t, t2 = level_clause(r.random() < 0.65, passing=True)
+                u.w('out of').extend(t).w(P('climbing', 'descending', 'for', '')).extend(t2)
+            elif st == 'approaching':
+                if r.random() < 0.55:
+                    u.w('approaching').w(W()).extend(F(100, 410, bare_prob=0.15)[0])
+                else:
+                    t, _ = F(100, 410, bare_prob=0.2)
+                    u.w('approaching').extend(t)
             else:
                 if st in ('climb', 'descent'):
-                    u.w(P('climbing', 'climbing to', 'passing') if st == 'climb' else P('descending', 'descending to', 'passing'))
+                    u.w(P('climbing', 'climbing to', 'climbing up to', 'passing') if st == 'climb' else P('descending', 'descending to', 'passing'))
                 else:
                     u.w(st)
-                t, t2 = level_clause(st != 'descent' and r.random() < 0.6)
+                t, t2 = level_clause(st != 'descent' and r.random() < 0.6, passing=(st == 'passing'))
                 u.extend(t)
-                if st in ('passing', 'leaving', 'approaching', 'climb', 'descent') and r.random() < 0.7:
+                if st in ('passing', 'climb', 'descent') and r.random() < 0.65:
                     u.w(P('for', 'to', 'climbing', 'descending')).extend(t2)
-            if r.random() < 0.5:
-                u.brk().w(P('direct', 'proceeding direct', 'on course', 'on course to', 'inbound', 'routing direct', 'heading to')).w(W())
-            if r.random() < 0.15:
+            if r.random() < 0.55:
+                u.brk().w(P('inbound', 'inbound', 'direct', 'proceeding direct', 'on course', 'on course to',
+                            'approaching', 'to', 'routing direct', 'heading to')).extend(WT())
+            if r.random() < 0.14:
                 u.brk().w('squawking').extend(self.squawk('en')[1:])
-            if r.random() < 0.15:
-                u.brk().w(P('requesting', 'request', 'requested level')).extend(F(250, 410)[0])
+            if r.random() < 0.16:
+                rq_w = P('requesting', 'request', 'requested level', 'looking for', "and we're requesting")
+                u.brk().w(rq_w).extend(F(250, 410, bare_prob=(1.0 if rq_w.endswith('level') else 0.3))[0])
+                if rq_w == 'looking for' and r.random() < 0.4:
+                    u.w('final')
             return 'enroute_initial'
         if sub == 'reach':
-            u.w(P('climb to reach', 'descend to reach', 'climbing to reach', 'descending to reach', 'to reach', 'reach'))
-            u.extend(F()[0]).w(P('by', 'by', 'before')).w(W()).brk()
+            rm = P('reach_by', 'level_by', 'to_be_at', 'cross_at', 'on_wpt')
+            if rm == 'level_by':
+                u.extend(F(100, 400, bare_prob=0.25)[0]).w(P('level by', 'to be level by')).w(W())
+            elif rm == 'to_be_at':
+                u.w(P('descending', 'climbing', 'descend', 'climb')).extend(F(100, 400, bare_prob=0.2)[0]).w(P('to be level at', 'to be level by', 'level by')).w(W())
+            elif rm == 'cross_at':
+                u.w('cross').w(W()).w('at').extend(F(100, 400, bare_prob=0.2)[0])
+            elif rm == 'on_wpt':
+                u.w(P('descending', 'descend')).extend(F(100, 400, bare_prob=0.15)[0]).w(P('on', '')).w(W()).w('at level')
+            else:
+                u.w(P('climb to reach', 'descend to reach', 'climbing to reach', 'descending to reach', 'to reach', 'reach'))
+                u.extend(F(100, 400, bare_prob=0.2)[0]).w(P('by', 'by', 'before', 'before passing')).w(W())
             if r.random() < 0.8:
-                C()
-            if r.random() < 0.2:
+                u.brk(); C(abbrev=r.random() < 0.25)
+            if r.random() < 0.15:
                 u.w(P('wilco', 'will do', 'we will try'))
             return 'enroute_reach_rb'
         if sub == 'readback':
-            front = r.random() < 0.25
+            c = r.choices(['freq_bare', 'contact', 'lvl', 'rate', 'dir', 'sq', 'own', 'present', 'turn', 'expect'],
+                          weights=[26, 8, 24, 6, 13, 5, 4, 4, 5, 5])[0]
+            if c == 'freq_bare':
+                # Real ACC pilot readback: bare 5- or 6-digit frequency, optional bye/thank-you before OR after callsign
+                if r.random() < 0.14:
+                    u.w(P('roger', 'over', 'down', 'ok'))
+                if r.random() < 0.20:
+                    u.extend(Utt('en').w(S(r.choice(nxt), 0.85)).toks)
+                u.extend(self.freq('en', False, 'ctl', readback=True))
+                if r.random() < 0.12:
+                    u.extend(Utt('en').w(S(r.choice(nxt), 0.85)).toks)
+                bye_before = r.random() < 0.28
+                if bye_before:
+                    u.w(P('good bye', 'bye bye', 'good day', 'thank you', 'thanks', 'servus'))
+                if r.random() < 0.82:
+                    u.brk(); C(abbrev=r.random() < 0.22)
+                if not bye_before and r.random() < 0.55:
+                    u.w(P('good bye', 'bye bye', 'bye', 'good day', 'thank you', 'thank you bye'))
+                return 'enroute_readback'
+            front = r.random() < 0.20
             if front:
-                C(); u.brk()
-            c = P('lvl', 'dir', 'contact', 'own', 'present', 'turn', 'expect')
+                C(abbrev=r.random() < 0.15); u.brk()
             if c == 'lvl':
                 u.w(P('climb', 'climbing', 'climb to', 'descend', 'descending', 'descend to', 'descending to', 'maintain', 'maintaining',
-                      'stop climb at', 'stop descent at', 'leaving', 'down to', 'up to')).extend(F()[0])
-                if r.random() < 0.25:
-                    u.w(P('now', 'expedite', 'when ready', 'at our discretion', 'with rate one thousand or more'))
+                      'stop climb at', 'stop descent at', 'leaving', 'down to', 'up to', '')).extend(F(100, 410, bare_prob=0.32)[0])
+                ex = r.random()
+                if ex < 0.22:
+                    u.extend(self.rate_toks(compact=True))
+                elif ex < 0.34:
+                    u.w(P('now', 'expedite', 'when ready', 'at our discretion', 'and keeping higher speed'))
+                elif ex < 0.44:
+                    u.w('and request').extend(F(250, 410, bare_prob=0.25)[0]).w(P('', 'please'))
+                elif ex < 0.52:
+                    u.w('and').extend(Utt('en').w(S(r.choice(nxt), 0.85)).toks).extend(self.freq('en', False, 'ctl', readback=True))
+                elif ex < 0.58:
+                    u.w('and').extend(self.squawk('en'))
+            elif c == 'rate':
+                if r.random() < 0.35:
+                    u.w(P('roger', 'yes', 'affirm'))
+                u.extend(self.rate_toks(compact=True))
             elif c == 'dir':
-                u.w(P('direct', 'direct to', 'proceeding direct', 'proceed direct', 'cleared direct', 'direct', 'after')).w(W())
-                if u.toks[-2][0] == 'after' or r.random() < 0.2:
-                    u.w(P('direct', 'then direct')).w(W())
+                dw = P('direct', 'direct to', 'proceeding direct', 'proceed direct', 'proceed to', 'proceed', 'proceeding', 'cleared direct', 'after')
+                u.w(dw).extend(WT(p_vor=0.22))
+                if dw == 'after' or r.random() < 0.20:
+                    u.w(P('direct', 'then', 'then direct')).w(W())
+            elif c == 'sq':
+                u.w(P('squawk', 'recycle squawk', '')).extend(self.squawk('en')[1:])
             elif c == 'contact':
-                u.w(P('contact', '', 'over to', 'switching to', 'going to')); fac_freq(r.choice(nxt))
-                if r.random() < 0.6:
+                u.w(P('contact', '', 'over to', 'switching to', 'going to')); fac_freq(r.choice(nxt), readback=True)
+                if r.random() < 0.5:
                     u.brk().w(bye())
             elif c == 'own':
-                u.w(P('resume own navigation', 'own navigation', 'resuming own navigation direct', 'own navigation to')).w(W() if r.random() < 0.6 else '')
+                u.w(P('resume own navigation', 'own navigation', 'resuming own navigation direct', 'own navigation to'))
+                if r.random() < 0.6:
+                    u.extend(WT())
             elif c == 'present':
                 u.w(P('continue present heading', 'present heading', 'maintaining present heading', 'present course', 'continue on present course'))
             elif c == 'turn':
-                u.w(P('left', 'right', 'turning left', 'turning right')).w(P('heading', 'by'))
-                if u.toks[-1][0] == 'by':
-                    u.w(P('ten', 'twenty', 'fifteen', 'thirty')).w('degrees')
-                else:
+                tw = P('left', 'right', 'turning left', 'turning right', 'radar heading')
+                u.w(tw)
+                if tw == 'radar heading':
                     u.extend(self.heading('en')[0])
+                elif r.random() < 0.45:
+                    u.w(P('one zero', 'one five', 'two zero', 'ten', 'fifteen', 'twenty', 'by ten', 'by twenty')).w('degrees')
+                else:
+                    u.w('heading').extend(self.heading('en')[0])
             else:
                 u.w(P('maintaining', 'maintain', 'stay at')).extend(F()[0]).w(P('expect higher', 'expect lower', 'and expect descent', 'copied', ''))
-            if not front:
-                u.brk(); C()
-            if r.random() < 0.12:
-                u.w(P('thank you', 'thanks', 'thanks a lot'))
+            if not front and r.random() < 0.85:
+                u.brk(); C(abbrev=r.random() < 0.22)
+            if r.random() < 0.16:
+                u.w(P('thank you', 'thanks', 'thanks a lot', 'thank you sir', 'good bye', 'bye bye'))
             return 'enroute_readback'
         if sub == 'request':
-            front = r.random() < 0.5
+            front = r.random() < 0.45
             if front:
-                C(); u.brk()
-            c = P('lvl', 'desc', 'dir', 'wx', 'stay', 'freq')
-            if c == 'lvl':
-                u.w(P('request', 'requesting', 'we would like', "we'd like", 'request climb to', 'could we get', 'is it possible to get',
-                      'requesting higher', 'request higher', 'when able request', 'our requested level is', 'requested level is')).extend(F(250, 410)[0])
-                if r.random() < 0.3:
-                    u.w(P('when able', 'if possible', 'due turbulence', 'please', 'for performance'))
+                C(abbrev=r.random() < 0.1); u.brk()
+            c = P('lvl', 'looking', 'desc', 'dir', 'wx', 'stay', 'freq')
+            if c == 'looking':
+                u.w(P('looking for', "we're looking for", 'we are looking for')).extend(F(250, 410, bare_prob=0.35)[0])
+                u.w(P('final', 'at the moment', 'when able', ''))
+            elif c == 'lvl':
+                lw = P('request', 'requesting', 'request to climb', "we're requesting", 'we are requesting', 'we would like', "we'd like",
+                       'request climb to', 'could we get', 'is it possible to get', 'requesting higher', 'request higher',
+                       'when able request', 'our requested level is', 'requested level is')
+                u.w(lw).extend(F(250, 410, bare_prob=(0.6 if 'level' in lw else 0.25))[0])
+                if r.random() < 0.35:
+                    u.w(P('when able', 'if possible', 'if available', 'due to turbulence', 'due turbulence', 'please', 'for performance'))
             elif c == 'desc':
-                u.w(P('request descent', 'ready for descent', 'we are ready for descent', "we're ready for descent", 'request lower',
-                      'requesting lower', 'request descent when able', 'request lower due turbulence'))
+                u.w(P('request descent', 'ready for descent', 'commencing descent', 'we are ready for descent', "we're ready for descent",
+                      'request lower', 'requesting lower', 'request descent when able', 'request lower due to turbulence'))
             elif c == 'dir':
-                u.w(P('request direct', 'requesting direct', 'could we get direct', 'any chance of direct', 'is it possible to go direct',
-                      'request direct to')).w(W()).w(P('', 'please', 'if possible', 'for our flight plan'))
+                if r.random() < 0.2:
+                    u.w(P('any direct route', 'any shortcut available'))
+                else:
+                    u.w(P('request direct', 'requesting direct', 'could we get direct', 'any chance of direct', 'any chance direct',
+                          'is it possible to go direct', 'request direct to')).extend(WT()).w(P('', 'please', 'if possible', 'for our flight plan'))
             elif c == 'wx':
-                u.w(P('request', 'requesting')).w(P('ten', 'twenty', 'fifteen')).w('degrees').w(P('left', 'right')).w(
+                u.w(P('request', 'requesting')).w(P('ten', 'twenty', 'fifteen', 'one zero', 'two zero')).w('degrees').w(P('left', 'right')).w(
                     P('due weather', 'due to weather', 'to avoid weather', 'for weather'))
             elif c == 'stay':
                 u.w(P('we would like to stay at', "we'd like to stay at", 'we prefer to stay at', 'request to maintain')).extend(F(200, 410)[0])
             else:
                 u.w(P('request frequency change', 'request to leave the frequency for a minute', 'request to switch to company for a minute',
                       'can we change frequency'))
-            if not front:
-                u.brk(); C()
+            if not front and r.random() < 0.85:
+                u.brk(); C(abbrev=r.random() < 0.2)
             return 'enroute_request'
         if sub == 'reply':
-            u.w(P('yes', 'yes sir', 'yeah', 'affirm', 'affirmative', 'negative', 'no', 'no sir', "that's correct", "that's right", 'correct',
-                  'we are', "we're", 'i am', "i'm", 'it is', "it's", 'not yet', 'sorry', 'sorry say again', 'say again please',
-                  'sorry we missed that', 'sorry can you repeat', 'understood', 'copied', 'copy that', 'roger that', 'ok'))
-            last = u.toks[-1][0]
+            last = P('yes', 'yes sir', 'yeah', 'affirm', 'affirmative', 'negative', 'no', 'no sir', "that's correct", "that's right", 'correct',
+                     'we are', "we're", 'i am', "i'm", 'it is', "it's", 'not yet', 'sorry', 'sorry say again', 'please say again', 'say again please',
+                     'sorry we missed that', 'sorry can you repeat', 'understood', 'copied', 'copied that', 'copy that', 'roger that', 'ok')
+            u.w(last)
             if last in ('we are', "we're", 'i am', "i'm", 'it is', "it's") or r.random() < 0.3:
                 c = P('lvl', 'hdg', 'dir', 'spd', 'req')
                 if c == 'lvl':
-                    u.w(P('at', 'level', 'maintaining', 'climbing', 'descending', 'passing', '')).extend(F()[0])
+                    lw = P('at', 'maintaining', 'climbing', 'descending', 'passing', '')
+                    if lw:
+                        u.w(lw)
+                    u.extend(F()[0])
                 elif c == 'hdg':
-                    u.w(P('on heading', 'heading', 'flying heading')).extend(self.heading('en')[0])
+                    u.w(P('on heading', 'heading', 'radar heading', 'flying heading')).extend(self.heading('en')[0])
                 elif c == 'dir':
-                    u.w(P('direct', 'proceeding direct', 'on course to', 'inbound')).w(W())
+                    u.w(P('direct', 'direct to', 'proceeding direct', 'on course to', 'inbound')).extend(WT())
                 elif c == 'spd':
                     u.extend(self.speed('en', False))
                 else:
-                    u.w(P('requested level', 'our requested level is', 'final level')).extend(F(250, 410)[0])
-            u.brk(); C()
+                    rw = P('requested level', 'our requested level is', 'final level', 'looking for')
+                    u.w(rw).extend(F(250, 410, bare_prob=(1.0 if rw.endswith('level') else 0.35))[0])
+            if r.random() < 0.85:
+                u.brk(); C(abbrev=r.random() < 0.2)
             return 'enroute_reply'
         if sub == 'report':
-            C(); u.brk()
-            u.w(P('approaching', 'reaching', 'leaving', 'passing', 'level', 'maintaining', 'now at', 'we are level', 'we are now at'))
-            u.extend(F()[0])
+            if r.random() < 0.65:
+                C(abbrev=r.random() < 0.15); u.brk()
+            rw = P('approaching', 'reaching', 'leaving', 'passing', 'maintaining', 'now at', 'we are level', 'we are now at', '')
+            if rw:
+                u.w(rw)
+            u.extend(F(100, 410, passing=(rw in ('passing', 'leaving')), bare_prob=(1.0 if rw.endswith('level') else 0.2))[0])
             if r.random() < 0.35:
-                u.w(P('for', 'climbing', 'descending')).extend(F()[0])
-            if r.random() < 0.2:
-                u.brk().w(P('direct', 'on course', 'abeam', 'overhead')).w(W())
+                u.w(P('for', 'climbing', 'descending')).extend(F(100, 410, bare_prob=0.3)[0])
+            if r.random() < 0.30:
+                u.brk().w(P('direct', 'inbound', 'approaching', 'on course', 'abeam', 'overhead')).extend(WT())
             return 'enroute_report'
         if sub == 'ride':
             if r.random() < 0.5:
                 C(); u.brk()
             u.w(P('ride is smooth', "it's smooth", 'smooth ride', 'light turbulence', 'light to moderate turbulence', 'occasional light chop',
-                  "it's a bit bumpy", 'moderate turbulence', 'some light chop', 'no turbulence', 'quite smooth here',
-                  'the ride is good', 'ride quality is good', 'continuous light turbulence'))
+                  "it's a bit bumpy", 'moderate turbulence', 'due to light turbulence up here', 'experiencing turbulence request lower',
+                  'some light chop', 'no turbulence', 'quite smooth here', 'the ride is good', 'ride quality is good', 'continuous light turbulence'))
             if r.random() < 0.3:
                 u.w(P('at', 'here at')).extend(F()[0])
             if r.random() < 0.5:
-                u.brk(); C()
+                u.brk(); C(abbrev=r.random() < 0.2)
             return 'enroute_ride'
         # bye / courtesy
         u.w(P('thank you very much', 'thanks a lot', 'thank you', 'thanks', 'many thanks', 'thank you for your help', 'thanks for the shortcut',
               'thanks for the direct', 'ok', 'roger', 'copied', 'wilco', 'will do', "we'll call you back", 'we will call you',
               'we will report', 'standing by', 'looking', 'traffic in sight', 'negative contact', 'looking out'))
-        if r.random() < 0.7:
+        if r.random() < 0.6:
             u.brk().w(bye())
-        u.brk(); C()
+        if r.random() < 0.85:
+            u.brk(); C(abbrev=r.random() < 0.25)
         return 'enroute_bye'
+
+    # ------------------------------------------------------------ paired two-speaker ACC exchange, English only
+    def _enroute_exchange(self, u, sc, cs):
+        """Back-to-back ATCO + pilot (or pilot + ATCO) ACC exchange within one transmission window (PIAT)."""
+        r = self.r
+        C = lambda abbrev=False: self._cs(u, cs, 'en', allow_abbrev=abbrev)
+        F = lambda lo=100, hi=410, bp=0.2: (lambda t: (t[1:] if r.random() < bp else t))(self.fl('en', False, lo, hi, allow_bare_level=True)[0])
+        P = lambda *opts: r.choice(opts)
+        own_full = sc['fac'].get('ctl', sc['fac']['twr'])[0]
+        own_bare = _short_fac(own_full)
+        nxt_list = sc.get('nxt') or [sc['fac'].get(k, sc['fac']['twr'])[0] for k in ('app', 'ctl', 'twr')]
+        nxt_fac = _short_fac(r.choice(nxt_list)) if r.random() < 0.8 else r.choice(nxt_list)
+        tod = P('good morning', 'good afternoon', 'good evening', 'hello')
+        mode = r.choices(['ident_climb', 'handoff_rb', 'checkin_ident', 'req_reply', 'climb_rb', 'squawk_rb', 'direct_rb', 'reqlvl_qa'],
+                         weights=[22, 18, 14, 14, 12, 8, 7, 5])[0]
+        if mode == 'ident_climb':
+            fl_t = self.fl('en', False, 200, 400, allow_bare_level=False)[0]
+            fl_rb = fl_t[1:] if r.random() < 0.35 else ([('level', 'en', 'level')] + fl_t[1:] if r.random() < 0.35 else fl_t)
+            act = P('climb', 'descend')
+            g = P('', tod)
+            fac_id = (own_full if r.random() < 0.2 else own_bare) if g else own_bare
+            C(); u.brk().extend(Utt('en').w(fac_id).toks).w(g).w('radar contact').w(act).extend(fl_t).brk()
+            rb_v = P(act, act + 'ing', '')
+            if rb_v:
+                u.w(rb_v)
+            u.extend(fl_rb)
+            if r.random() < 0.25:
+                u.w('looking for').extend(F(320, 410, bp=0.5)).w(P('final', ''))
+            else:
+                u.brk(); C(abbrev=r.random() < 0.25)
+        elif mode == 'handoff_rb':
+            fq_at = self.freq('en', False, 'ctl', readback=False)
+            dig_toks = [t for t in fq_at if t[0] not in ('decimal', 'point')]
+            if len(dig_toks) == 6 and r.random() < 0.30:
+                fq_rb = dig_toks[1:]
+            elif r.random() < 0.75:
+                fq_rb = dig_toks
+            else:
+                fq_rb = fq_at
+            C(); u.brk().w('contact').extend(Utt('en').w(nxt_fac).toks).extend(fq_at).w(P('good bye', 'good day', 'bye bye', '')).brk()
+            u.extend(fq_rb).brk(); C(abbrev=r.random() < 0.25)
+        elif mode == 'checkin_ident':
+            fl1 = F(200, 380, bp=0.25)
+            u.extend(Utt('en').w(own_bare if r.random() < 0.8 else own_full).toks).w(P(tod, '')).brk(); C(); u.brk()
+            u.w(P('climbing', 'descending', '')).extend(fl1).brk()
+            g2 = P('hello', tod, '')
+            C(); u.brk().extend(Utt('en').w(own_bare if not g2 else (own_full if r.random() < 0.2 else own_bare)).toks).w(g2).w('radar contact')
+            if r.random() < 0.55:
+                u.w(P('climb', 'climb to', 'descend', 'descend to')).extend(F(220, 400, bp=0.05))
+        elif mode == 'req_reply':
+            fl_req = self.fl('en', False, 280, 410, allow_bare_level=True)[0]
+            front = r.random() < 0.45
+            if front:
+                C(); u.brk()
+            u.w(P('request', 'requesting', 'looking for', "we're looking for")).extend(fl_req).w(P('if available', 'at the moment', 'please', ''))
+            if not front and r.random() < 0.7:
+                u.brk(); C(abbrev=r.random() < 0.2)
+            u.brk()
+            rep = P('affirm', 'standby', 'roger')
+            if rep == 'affirm':
+                u.w('affirm').w(P('climb', 'descend')).extend(fl_req)
+            elif rep == 'standby':
+                u.w(P('roger standby', 'standby'))
+            else:
+                u.w('roger')
+        elif mode == 'climb_rb':
+            fl_t = self.fl('en', False, 200, 400, allow_bare_level=False)[0]
+            fl_rb = fl_t[1:] if r.random() < 0.35 else ([('level', 'en', 'level')] + fl_t[1:] if r.random() < 0.35 else fl_t)
+            act = P('climb', 'descend')
+            C(); u.brk().w(act).extend(fl_t).brk()
+            if r.random() < 0.45:
+                C(abbrev=r.random() < 0.25); u.w(P('thank you', '')).w(P(act, act + 'ing')).extend(fl_rb)
+            else:
+                u.w(P(act, act + 'ing')).extend(fl_rb).brk(); C(abbrev=r.random() < 0.25)
+        elif mode == 'squawk_rb':
+            sq = self.squawk('en')
+            C(); u.brk().w(P('hello', '')).w('radar contact').extend(sq).brk()
+            u.extend(sq[1:]).brk(); C(abbrev=r.random() < 0.2)
+        elif mode == 'direct_rb':
+            wt = self.wpt_toks(sc, 'en', p_vor=0.35)
+            C(); u.brk().w(P('proceed direct', 'proceed to', 'direct to')).extend(wt).brk()
+            u.w(P('direct', 'direct to')).extend(wt).brk(); C(abbrev=r.random() < 0.25)
+            if r.random() < 0.3:
+                u.w('thank you')
+        else:
+            C(); u.brk().w(P('what is your requested cruising level', 'confirm requested cruising level')).brk()
+            C(); u.w('request').extend(F(300, 410, bp=0.5))
+        return 'enroute_exchange'
 
     def _misc(self, u, sc, lang, swiss, role):
         r = self.r
@@ -1522,10 +1960,9 @@ class Gen:
                 u.w(r.choice(['climbing', 'climb', 'climb to']) if rb else r.choice(['climb', 'climb to', 'climb and maintain', 'continue climb']))
                 if not rb and r.random() < 0.04:
                     u.hes(r.choice(['uh', 'er']))
-                u.extend(self.fl('en', swiss)[0] if r.random() < 0.8 else self.altitude('en', swiss)[0])
+                u.extend(self.fl('en', swiss, allow_bare_level=True)[0] if r.random() < 0.8 else self.altitude('en', swiss)[0])
                 if not rb and r.random() < 0.15:
-                    u.brk().w(r.choice(['rate one thousand five hundred feet per minute or greater',
-                                        'rate two thousand feet per minute or greater', 'expedite climb']))
+                    u.brk().extend(self.rate_toks(climb=True) if r.random() < 0.7 else [('expedite climb', 'en', 'expedite climb')])
         elif kind == 'descend':
             if fr:
                 u.w(r.choice(['descendons', 'on descend', 'descente']) if rb else r.choice(['descendez', 'descendez et maintenez', 'poursuivez la descente', 'descendez vers']))
@@ -1534,9 +1971,9 @@ class Gen:
                     u.brk().w('vitesse libre')
             else:
                 u.w(r.choice(['descending', 'descend', 'descend to']) if rb else r.choice(['descend', 'descend to', 'descend and maintain', 'continue descent', 'when ready descend']))
-                u.extend(self.fl('en', swiss)[0] if r.random() < 0.7 else self.altitude('en', swiss)[0])
+                u.extend(self.fl('en', swiss, allow_bare_level=True)[0] if r.random() < 0.7 else self.altitude('en', swiss)[0])
                 if not rb and r.random() < 0.2:
-                    u.brk().w(r.choice(['no speed restrictions', 'free speed', 'rate one thousand feet per minute or greater']))
+                    u.brk().extend(self.rate_toks(climb=False) if r.random() < 0.45 else (lambda x: [(x, 'en', x)])(r.choice(['no speed restrictions', 'free speed'])))
         elif kind == 'heading':
             side = r.choice(['left', 'right', None])
             t, _ = self.heading(lang)
@@ -1581,7 +2018,7 @@ class Gen:
                     u.w('contact').extend(self.facility(sc, key, 'en')).extend(self.freq('en', swiss, unit=key)).brk()
                     u.w(r.choice(['good bye', 'bye bye', 'bye', 'good day', '']))
                 else:
-                    u.extend(self.freq('en', swiss, unit=key)).w(r.choice(['bye', 'good bye', 'bye bye', 'thank you', '']))
+                    u.extend(self.freq('en', swiss, unit=key, readback=True)).w(r.choice(['bye', 'good bye', 'bye bye', 'thank you', '']))
         elif kind == 'land':
             if fr:
                 if not rb:
