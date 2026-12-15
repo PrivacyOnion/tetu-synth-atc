@@ -15,6 +15,9 @@ torch>=2.2
 transformers>=4.40
 speechmos>=0.0.2
 
+# Streaming ASR (asr/): pip install -e ".[asr,omni]"
+# torch>=2.9, transformers>=5.13, sentencepiece, safetensors, huggingface_hub, omnivoice
+
 # Note: Chatterbox Multilingual (scripts/cb_batch.py) runs in a separate venv
 # (default ./venv_cb, configurable via TSA_CB_PYTHON) with setuptools<81 to
 # preserve Perth watermarking.

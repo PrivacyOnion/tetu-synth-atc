@@ -116,7 +116,7 @@ Latency = (lookahead + 1) × 80 ms; one checkpoint serves every latency. ATCO2 =
 ### Reproduce (one GPU with ≥ 24 GB, e.g. A100)
 
 ```bash
-pip install -e ".[tts]" "transformers>=5.13" sentencepiece soxr librosa pandas pyarrow omnivoice
+pip install -e ".[tts,asr,omni]"
 python scripts/get_models.py                              # Piper voices
 # real evaluation sets (evaluation only) -> $TSA_EVAL_DIR as atco2.parquet / uwb_test.parquet / atcosim_test.parquet:
 #   Jzuluaga/atco2_corpus_1h, Jzuluaga/uwb_atcc (test split), Jzuluaga/atcosim_corpus (test split)

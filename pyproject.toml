@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tetu-synth-atc"
-version = "1.6.0"
-description = "Bilingual (EN/FR) synthetic ATC radio speech generator with IPA accent transfer, physical VHF AM modeling, and objective LTAS/ASR calibration."
+version = "1.8.0"
+description = "Bilingual (EN/FR) synthetic ATC radio speech generator (IPA accent transfer, zero-shot voices, physical VHF AM channel, calibrated against real radio) and a streaming ASR trained on 100% synthetic speech."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
@@ -29,6 +29,18 @@ eval = [
     "torch>=2.2",
     "transformers>=4.40",
     "speechmos>=0.0.2",
+]
+asr = [
+    "torch>=2.9",            # torch.optim.Muon
+    "transformers>=5.13",    # Nemotron streaming RNN-T
+    "sentencepiece>=0.2",
+    "safetensors>=0.4",
+    "huggingface_hub>=0.24",
+    "pandas>=2.0",
+    "pyarrow>=14.0",
+]
+omni = [
+    "omnivoice",             # zero-shot TTS for asr/omni_synth.py
 ]
 dev = [
     "pytest>=7.4",
