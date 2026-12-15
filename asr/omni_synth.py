@@ -111,6 +111,8 @@ def main(argv=None):
     ap.add_argument('--num-step', type=int, default=16)
     ap.add_argument('--fr-keep', type=float, default=0.15)
     ap.add_argument('--seed', type=int, default=11)
+    ap.add_argument('--speed-shift', type=float, default=0.0,
+                    help='added to the sampled speaking rate (real ATC runs ~4.8 words/s of active speech)')
     ap.add_argument('--prefix', default='omni')
     ap.add_argument('--qc-model', default='nvidia/nemotron-3.5-asr-streaming-0.6b', help="'' to disable inline ASR QC")
     a = ap.parse_args(argv)
@@ -212,7 +214,7 @@ def main(argv=None):
         if lang == 'fr':
             acc = 'fr' if acc in ('fr', 'native') else acc
         mode, voice, label = pick_voice(acc, meta, rng, pools)
-        sp = rng.uniform(1.0, 1.25) if meta['role'] == 'atco' else rng.uniform(0.95, 1.2)
+        sp = a.speed_shift + (rng.uniform(1.0, 1.25) if meta['role'] == 'atco' else rng.uniform(0.95, 1.2))
         queues[mode].append({'uid': uid, 'tts': tts_text(segs, lang), 'text': text, 'lang': lang, 'role': meta['role'],
                              'scenario': meta.get('scenario'), 'voice': voice, 'label': label, 'speed': round(sp, 3)})
         if len(queues[mode]) >= a.batch:

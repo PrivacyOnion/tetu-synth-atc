@@ -264,6 +264,34 @@ def voice_augment(feats, rng, att=None, p_vtlp=0.0, alpha=(0.86, 1.16), p_eq=0.0
     return feats
 
 
+def tempo_augment(feats, att, rng, p=0.0, rate=(1.0, 1.45)):
+    """Pitch-preserving tempo change on the log-mel frame axis (linear interpolation, 10 ms frames).
+    Real ATC speech runs ~4.8 words/s of active speech vs ~3.9 for our TTS (run6 autopsy: speaking rate is
+    the strongest synthetic-vs-real cue); waveform speed perturbation also shifts pitch/formants, this does not.
+    Shortened utterances get zero (= masked) padding and a shorter attention mask."""
+    if p <= 0:
+        return feats, att
+    B, T, F = feats.shape
+    att = att.clone()
+    for b in range(B):
+        if rng.random() >= p:
+            continue
+        n = int(att[b].sum())
+        r = rng.uniform(*rate)
+        m = max(8, int(round(n / r)))
+        if m >= n:
+            continue
+        src = torch.linspace(0, n - 1, m, device=feats.device)
+        i0 = src.floor().long()
+        i1 = torch.clamp(i0 + 1, max=n - 1)
+        w = (src - i0).unsqueeze(1).to(feats.dtype)
+        x = feats[b, :n]
+        feats[b, :m] = x[i0] * (1 - w) + x[i1] * w
+        feats[b, m:] = 0
+        att[b, m:] = 0
+    return feats, att
+
+
 _SP = {}
 
 
@@ -300,7 +328,7 @@ def _sp_file(model_id):
 
 
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
-              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0):
+              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45)):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -308,6 +336,7 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     feats = inp['input_features'].to(device)
     att = inp['attention_mask'].to(device)
     if specaug:
+        feats, att = tempo_augment(feats, att, rng, p_tempo, tempo)
         if p_vtlp > 0 or p_eq > 0:
             feats = voice_augment(feats, rng, att, p_vtlp=p_vtlp, p_eq=p_eq)
         feats = spec_augment(feats, rng, att)
@@ -398,6 +427,8 @@ def main(argv=None):
     ap.add_argument('--p-concat', type=float, default=0.25)
     ap.add_argument('--max-dur', type=float, default=20.0)
     ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
+    ap.add_argument('--p-tempo', type=float, default=0.0, help='pitch-preserving speed-up prob (log-mel frame axis)')
+    ap.add_argument('--tempo-max', type=float, default=1.45)
     ap.add_argument('--p-eq', type=float, default=0.0, help='random smooth spectral EQ prob, log-mel domain')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
@@ -511,7 +542,7 @@ def main(argv=None):
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
             loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
-                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq)
+                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max))
             dropped += n_bad
         except torch.OutOfMemoryError:
             for o in opts:
