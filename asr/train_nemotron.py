@@ -158,7 +158,7 @@ def spec_augment(feats, rng, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
 
 
 def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, specaug=True):
-    import torchaudio
+    from rnnt_loss import rnnt_loss
     tok = processor.tokenizer
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -194,9 +194,7 @@ def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, sp
         with torch.autocast('cuda', dtype=torch.bfloat16):
             logits = model.joint(encoder_hidden_states=h_d[e, :Tm, None, :],
                                  decoder_hidden_states=g_d[e, None, :Um + 1, :])
-        losses = torchaudio.functional.rnnt_loss(logits.float(), lab[e, :Um].int().contiguous(),
-                                                 T_len[e].int(), lab_len[e].int(), blank=blank,
-                                                 reduction='none', clamp=-1)
+        losses = rnnt_loss(logits, lab[e, :Um], T_len[e], lab_len[e], blank=blank)
         loss = losses.sum() / n_tok                         # mean_volume over the whole batch
         loss.backward()
         total += float(loss)

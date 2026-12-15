@@ -8,9 +8,7 @@ if [ ! -d tetu-synth-atc ]; then
 else
   (cd tetu-synth-atc && git fetch -q && git checkout -q "$BRANCH" && git pull -q)
 fi
-TV=$(python -c "import torch;print(torch.__version__.split('+')[0])")
-CU=$(python -c "import torch;print('cu'+torch.version.cuda.replace('.','') if torch.version.cuda else 'cpu')")
-pip install -q "torchaudio==${TV}" --index-url "https://download.pytorch.org/whl/${CU}" || pip install -q torchaudio
+# no torchaudio: asr/rnnt_loss.py is a pure-PyTorch RNN-T loss (torchaudio stopped at 2.11, Colab ships newer torch)
 pip install -q "transformers>=5.13" onnxruntime espeakng-loader phonemizer-fork pyworld soxr librosa soundfile pandas pyarrow
 pip install -q -e "./tetu-synth-atc[tts]" --no-deps
 cd tetu-synth-atc
