@@ -77,8 +77,10 @@ def pick_voice(acc, meta, rng, pools):
             a = 'british' if rng.random() < 0.8 else 'american'
         else:
             a = rng.choice(['american', 'british', 'american', 'british', 'canadian', 'australian'])
-    else:   # L1 without a clone pool: generic non-native colour
-        a = rng.choice(['russian', 'portuguese', None, None])
+    else:   # L1 without a clone pool yet: neutral design voice (a wrong accent is worse than none)
+        a = None
+    if meta.get('lang') == 'fr':   # design accents only exist for English text
+        a = None
     ins = ', '.join(x for x in (gender, age, pitch, f'{a} accent' if a else None) if x)
     return 'design', ins, f'design:{ins}'
 
