@@ -92,11 +92,14 @@ AIRLINES = [  # (telephony as spoken, home, weight)  home: fr = French speaking 
     ('europa', 'es', 1.2), ('pegasus', 'tr', 1.1), ('croatia', 'hr', 0.7), ('tarom', 'ro', 0.6),
     ('air serbia', 'rs', 0.6), ('virgin', 'uk', 0.7), ('american', 'us', 0.9), ('singapore', 'sg', 0.6),
     ('icelandair', 'is', 0.5), ('discover', 'de', 0.7), ('logan', 'uk', 0.6), ('sunexpress', 'tr', 0.8),
+    # home-airport-only carriers (weight 0 globally, drawn via the scenario's own `airlines` list)
+    ('qantas', 'au', 0), ('jetstar', 'au', 0), ('velocity', 'au', 0), ('rex', 'au', 0), ('qlink', 'au', 0),
+    ('air new zealand', 'nz', 0), ('cathay', 'hk', 0),
 ]
 REG_PREFIX = {
     'fr': ['f'], 'ch': ['h b'], 'cz': ['o k'], 'de': ['d'], 'uk': ['g'], 'be': ['o o'], 'it': ['i'],
     'at': ['o e'], 'pl': ['s p'], 'nl': ['p h'], 'es': ['e c'], 'lu': ['l x'], 'se': ['s e'], 'dk': ['o y'],
-    'ie': ['e i'], 'pt': ['c s'], 'gr': ['s x'], 'tr': ['t c'],
+    'ie': ['e i'], 'pt': ['c s'], 'gr': ['s x'], 'tr': ['t c'], 'sk': ['o m'], 'au': ['v h'],
 }
 
 SCENARIOS = [
@@ -155,6 +158,21 @@ SCENARIOS = [
     dict(name='LKTB', country='cz', fr=0.0, swiss=False, w=3,
          fac={'twr': ('brno tower', ''), 'gnd': ('brno ground', ''), 'app': ('brno radar', ''), 'ctl': ('praha radar', '')},
          rwy=['two seven', 'zero nine'], dest=['london', 'milan', 'vienna'], wpt=['bukap', 'tango bravo four zero two', 'ritox', 'lanuk', 'vlasim', 'tebra', 'opeta'],
+         ),
+    dict(name='LZIB', country='sk', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('stefanik tower', ''), 'gnd': ('stefanik ground', ''), 'app': ('bratislava approach', ''), 'ctl': ('bratislava control', '')},
+         rwy=['two two', 'zero four', 'three one', 'one three'], dest=['london', 'dublin', 'milan', 'kosice', 'prague'],
+         wpt=['nitra', 'rakov', 'ludeb', 'mikov', 'obeki', 'srnek', 'kopas', 'ebeso', 'tobov', 'piestany', 'malacky'],
+         airlines=[('ryan air', 6), ('wizz air', 4), ('sky travel', 2), ('csa', 1), ('austrian', 1), ('lot', 1)],
+         ),
+    dict(name='YSSY', country='au', fr=0.0, swiss=False, w=4,
+         fac={'twr': ('sydney tower', ''), 'gnd': ('sydney ground', ''), 'del': ('sydney delivery', ''), 'app': ('sydney approach', ''),
+              'dep': ('sydney departures', ''), 'ctl': ('brisbane centre', '')},
+         rwy=['three four left', 'three four right', 'one six left', 'one six right', 'zero seven', 'two five'],
+         dest=['melbourne', 'brisbane', 'perth', 'adelaide', 'auckland', 'canberra'],
+         wpt=['marub', 'rikab', 'boree', 'bobbo', 'tesat', 'odale', 'kambi', 'wollongong', 'richmond', 'katoomba', 'nasho'],
+         airlines=[('qantas', 8), ('jetstar', 6), ('velocity', 5), ('rex', 2), ('qlink', 2), ('air new zealand', 1), ('cathay', 1),
+                   ('emirates', 1), ('singapore', 1)],
          ),
     dict(name='LSZH', country='ch_de', fr=0.0, swiss=False, w=4,
          fac={'twr': ('zurich tower', ''), 'gnd': ('zurich ground', ''), 'app': ('zurich arrival', ''), 'dep': ('zurich departure', ''), 'ctl': ('swiss radar', '')},
@@ -422,7 +440,7 @@ GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'en': [('good morning', 'en', 'good morning'), ('good day', 'en', 'good day'), ('hello', 'en', 'hello')],
     'en_bye': [('good day', 'en', 'good day'), ('thank you', 'en', 'thank you'), ('bye bye', 'en', 'bye bye'), ('see you', 'en', 'see you')],
 }
-_LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'ch_de': 'ch_de',
+_LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'sk': 'cz', 'ch_de': 'ch_de',
               'de': 'de', 'at': 'de', 'es': 'es', 'it': 'it'}
 
 
@@ -547,10 +565,15 @@ class Gen:
                 return dict(kind='heli', home=home, text='heli' + tail,
                             toks=lambda lang, c=tail: [('heli', lang, 'héli' if lang == 'fr' else 'helly')] + self.letters(c, lang))
             return dict(kind='ga', home=home, toks=lambda lang, c=chars: self.letters(c, lang), text=chars)
-        while True:
-            tel, home, _ = r.choices(AIRLINES, weights=self.aw)[0]
-            if lang_pref != 'fr' or home in ('fr', 'ch'):
-                break
+        local = sc.get('airlines')
+        if local and lang_pref != 'fr' and r.random() < 0.85:   # home-base traffic mix of the airport
+            tel = r.choices([a for a, _ in local], weights=[w for _, w in local])[0]
+            home = next(h for a, h, _ in AIRLINES if a == tel)
+        else:
+            while True:
+                tel, home, _ = r.choices(AIRLINES, weights=self.aw)[0]
+                if lang_pref != 'fr' or home in ('fr', 'ch'):
+                    break
         n = r.choice([r.randint(1, 99), r.randint(100, 999), r.randint(1000, 9999), r.randint(100, 999)])
         num = str(n)
         suffix = ''

@@ -147,6 +147,8 @@ EU_MIX = ['native', 'es', 'it', 'pl', 'hu', 'ro', 'pt', 'de', 'fr', 'cs', 'sk', 
           'nl', 'sv', 'da', 'fi', 'tr', 'l2:zh', 'l2:ko', 'hi', 'ar', 'vi']
 EU_W = [10, 9, 8, 7, 4, 5, 4, 6, 5, 3, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 1, 1, 2, 1, 1, 1, 1, 1]
 HOME_ACC = {'fr': [('fr', 85), ('native', 15)], 'ch': [('fr', 45), ('de', 40), ('it', 5), ('native', 10)],
+    'au': [('native', 90), ('l2:hi', 4), ('l2:zh', 3), ('it', 3)], 'nz': [('native', 95), ('l2:hi', 5)],
+    'hk': [('native', 40), ('l2:zh', 60)],
             'uk': [('native', 75)] + list(zip(EU_MIX[1:8], [4, 4, 4, 2, 2, 2, 3])), 'us': [('native', 95), ('es', 3), ('l2:es', 2)],
             'ca': [('native', 80), ('fr', 20)], 'ie': [('native', 100)], 'de': [('de', 85), ('native', 15)],
             'at': [('de', 90), ('native', 10)], 'cz': [('cs', 85), ('sk', 10), ('native', 5)], 'es': [('es', 80), ('l2:es', 15), ('native', 5)],
@@ -163,6 +165,8 @@ HOME_ACC = {'fr': [('fr', 85), ('native', 15)], 'ch': [('fr', 45), ('de', 40), (
             'sg': [('native', 55), ('l2:zh', 30), ('hi', 15)]}
 ATCO_ACC = {
     'LK': [('cs', 75), ('sk', 10), ('native', 10), ('pl', 5)],
+    'LZ': [('sk', 70), ('cs', 15), ('hu', 5), ('native', 10)],
+    'YS': [('native', 100)],
     'LSGG': [('fr', 65), ('de', 15), ('it', 5), ('native', 15)],
     'LSGS': [('fr', 70), ('de', 15), ('native', 15)],
     'LSZH': [('de', 70), ('fr', 10), ('it', 5), ('native', 15)],

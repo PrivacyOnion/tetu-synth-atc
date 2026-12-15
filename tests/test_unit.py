@@ -152,7 +152,7 @@ def test_all_scenarios_and_airlines_integrity():
     from tsa import atc_text as T
 
     names = [s['name'] for s in T.SCENARIOS]
-    assert len(names) == len(set(names)) == 47
+    assert len(names) == len(set(names)) == 49
     for s in T.SCENARIOS:
         assert s['rwy'], f"Empty runways for {s['name']}"
         assert s['wpt'], f"Empty waypoints for {s['name']}"
@@ -160,7 +160,11 @@ def test_all_scenarios_and_airlines_integrity():
         assert 'twr' in s['fac'], f"Missing twr facility for {s['name']}"
         for w in s['wpt']:
             assert w == w.lower(), f"Uppercase waypoint {w} in {s['name']}"
-    assert len(T.AIRLINES) == 76
+    assert len(T.AIRLINES) == 83
+    tels = {a for a, _, _ in T.AIRLINES}
+    for s in T.SCENARIOS:          # home-base airline mixes must reference known telephony designators
+        for a, w in s.get('airlines', []):
+            assert a in tels and w > 0, f"Unknown local airline {a} in {s['name']}"
 
 
 def test_radio4_extreme_inputs_safe():
