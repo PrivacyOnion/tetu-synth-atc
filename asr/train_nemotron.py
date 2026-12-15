@@ -82,10 +82,11 @@ def _load(path):
 class MixDataset(torch.utils.data.IterableDataset):
     """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
 
-    def __init__(self, sources, p_fly=0.5, p_concat=0.25, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
+    def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
                  style_w=(0.4, 0.4, 0.2), seed=0):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
+        self.p_clip = p_clip
         self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
         self.seed = seed
 
@@ -101,7 +102,7 @@ class MixDataset(torch.utils.data.IterableDataset):
         r = src_rows[int(rng.integers(len(src_rows)))]
         clean = r.get('clean')
         if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
-            y = _load(clean)
+            y = ptt_clip(_load(clean), rng, self.p_clip)
             st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
             try:
                 y, _ = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
@@ -146,6 +147,23 @@ class MixDataset(torch.utils.data.IterableDataset):
                     texts.append(r2['text'])
             prev = y if len(y) < 12 * SR else None
             yield {'audio': y, 'text': ' '.join(texts), 'lang': lang}
+
+
+def ptt_clip(y, rng, p):
+    """Push-to-talk clipping: the speaker starts talking before keying the mike (or releases it early),
+    so the first/last phoneme is cut while the label keeps the whole word ('praha' heard as 'raha')."""
+    if p <= 0 or len(y) < SR:
+        return y
+    env = np.convolve(np.abs(y), np.ones(160) / 160, mode='same')
+    act = np.flatnonzero(env > 0.08 * (env.max() + 1e-9))
+    if len(act) < SR // 4:
+        return y
+    if rng.random() < p:
+        y = y[min(act[0] + int(rng.uniform(0.02, 0.15) * SR), len(y) - SR // 2):]
+        act = act - (len(env) - len(y))
+    if rng.random() < p * 0.5 and len(act) and act[-1] > SR // 2:
+        y = y[:max(act[-1] - int(rng.uniform(0.02, 0.10) * SR), SR // 2)]
+    return y
 
 
 def batches(ds_iter, max_batch_sec, pool=256):
@@ -318,6 +336,7 @@ def main(argv=None):
     ap.add_argument('--batch-sec', type=float, default=240.0, help='padded audio seconds per optimizer step')
     ap.add_argument('--joint-chunk', type=int, default=24, help='encoder frames per checkpointed joint slice')
     ap.add_argument('--p-fly', type=float, default=0.5)
+    ap.add_argument('--p-clip', type=float, default=0.0, help='push-to-talk onset/offset clipping prob (clean renders)')
     ap.add_argument('--p-concat', type=float, default=0.25)
     ap.add_argument('--max-dur', type=float, default=20.0)
     ap.add_argument('--workers', type=int, default=8)
@@ -374,7 +393,7 @@ def main(argv=None):
     sources = [read_manifest(s) for s in a.train.split(',')]
     for (rows, w, _), s in zip(sources, a.train.split(',')):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
-    ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, max_dur=a.max_dur, seed=a.seed)
+    ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed)
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None

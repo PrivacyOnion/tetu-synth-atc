@@ -489,6 +489,9 @@ GREET = {  # local greeting tokens: (transcript, tts_lang, tts_text)
     'en': [('good morning', 'en', 'good morning'), ('good day', 'en', 'good day'), ('hello', 'en', 'hello')],
     'en_bye': [('good day', 'en', 'good day'), ('thank you', 'en', 'thank you'), ('bye bye', 'en', 'bye bye'), ('see you', 'en', 'see you')],
 }
+# local-language greeting rate inside English messages; UWB-ATCC transcripts almost never contain
+# Czech greetings (2 'ahoj' in 5.6k train utterances), so they stay rare in cz/sk airspace
+GREET_RATE = {'cz': 0.02}
 _LOC_GREET = {'fr': 'fr', 'ch': 'fr', 'be': 'fr', 'lu': 'fr', 'cz': 'cz', 'sk': 'cz', 'ch_de': 'ch_de',
               'de': 'de', 'at': 'de', 'es': 'es', 'it': 'it'}
 
@@ -830,7 +833,7 @@ class Gen:
         loc = _LOC_GREET.get(sc['country'], 'en')
         txt_tokens = u.toks
         _BYE_MARKERS = ('bye', 'good day', 'thank you', 'au revoir', 'merci', 'bon vol', 'tschuess', 'danke', 'gracias', 'grazie', 'ciao', 'adios', 'arrivederci', 'shledanou', 'wiedersehen', 'luego')
-        if lang == 'en' and r.random() < (0.10 if loc == 'fr' else 0.16):
+        if lang == 'en' and r.random() < GREET_RATE.get(loc, 0.16) * (0.625 if loc == 'fr' else 1.0):
             cur_txt = u.transcript()
             if not any(m in cur_txt for m in _BYE_MARKERS):
                 g = r.choice(GREET[loc + '_bye'])
@@ -858,7 +861,7 @@ class Gen:
         # greeting in local language at start (code switch) for EN
         def maybe_greet_first():
             if role == 'pilot' or r.random() < 0.5:
-                if lang == 'en' and r.random() < 0.14:
+                if lang == 'en' and r.random() < GREET_RATE.get(loc, 0.14):
                     g = r.choice(GREET[loc])
                     u.w(g[0], g[1], g[2])
                 elif fr and r.random() < 0.3:
@@ -1028,9 +1031,9 @@ class Gen:
         own = sc['fac'].get('ctl', sc['fac']['twr'])[0]
         nxt = sc.get('nxt') or [sc['fac'].get(k, sc['fac']['twr'])[0] for k in ('app', 'ctl', 'twr')]
         n_min = lambda: P('two', 'three', 'five', 'ten', 'one', 'four', 'fifteen', 'a few')
-        tod = P('good morning', 'good afternoon', 'good evening', 'hello', 'good day', 'servus')
+        tod = P('good morning', 'good afternoon', 'good evening', 'hello', 'good day')
         bye = lambda: P('good bye', 'bye bye', 'bye', 'good day', 'have a nice flight', 'have a nice day', 'see you',
-                        'thank you good bye', 'thanks bye', 'nice flight', 'cheers', 'servus')
+                        'thank you good bye', 'thanks bye', 'nice flight', 'cheers')
 
         def fac_freq(name):
             u.extend(Utt('en').w(name).toks)
