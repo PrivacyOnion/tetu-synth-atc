@@ -11,6 +11,8 @@ fi
 # no torchaudio: asr/rnnt_loss.py is a pure-PyTorch RNN-T loss (torchaudio stopped at 2.11, Colab ships newer torch)
 pip install -q "transformers>=5.13" sentencepiece onnxruntime espeakng-loader phonemizer-fork pyworld soxr librosa soundfile pandas pyarrow
 pip install -q -e "./tetu-synth-atc[tts]" --no-deps
+# OmniVoice zero-shot TTS (asr/omni_synth.py); --no-deps keeps Colab's torch
+pip install -q --no-deps omnivoice && pip install -q accelerate pydub webdataset tensorboardx
 cd tetu-synth-atc
 python scripts/get_models.py > /content/get_models.log 2>&1
 mkdir -p /content/evaldata
@@ -18,5 +20,5 @@ mkdir -p /content/evaldata
   https://huggingface.co/datasets/Jzuluaga/atco2_corpus_1h/resolve/main/data/test-00000-of-00001-112f39d2f116a22b.parquet
 [ -f /content/evaldata/uwb_test.parquet ] || curl -sL -o /content/evaldata/uwb_test.parquet \
   https://huggingface.co/datasets/Jzuluaga/uwb_atcc/resolve/main/data/test-00000-of-00001-3a021115ca23c2a5.parquet
-python -c "import torch, torchaudio, transformers; print('torch', torch.__version__, 'ta', torchaudio.__version__, 'tf', transformers.__version__, torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')"
+python -c "import torch, transformers, omnivoice; print('torch', torch.__version__, 'tf', transformers.__version__, torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')"
 echo SETUP_OK
