@@ -29,11 +29,15 @@
 2. **Voices**
    - `tsa/voices.py` + `tsa/gen4.py`: Piper/VITS ONNX with `espeak-ng` IPA L1 transfer (21 EN + 4 FR accent profiles, 412 screened EN speakers).
    - `asr/omni_synth.py`: OmniVoice zero-shot TTS: voice design (gender/age/pitch/accent) and cross-lingual cloning from VoxPopuli prompts in 11 languages (`scripts/build_omni_prompts.py`), ARPAbet overrides for local names, inline ASR round-trip QC (`qc_wer`).
+   - `asr/kokoro_synth.py` + `tsa/accent_kokoro.py`: Kokoro-82M with blended voice embeddings; `--p-accent` applies the `voices.ACCENTS_EN` L1 rules to misaki phonemes (L1 from the blended foreign voice, else callsign home / scenario country).
+   - `asr/vc_convert.py`: OpenVoice V2 tone-colour conversion of clean synthetic clips onto VoxPopuli speakers (~4.5 clips/s on an A100); multiplies speakers, keeps words, prosody and accent.
+   - `asr/chatterbox_synth.py`, `asr/cosyvoice_synth.py`: zero-shot / cross-lingual cloning (good accents, but ~5 clips/min per process; CosyVoice2 runs in its own Python 3.11 venv). `asr/parler_synth.py` is parked (unintelligible output in our setup, ~1× real time).
    - `scripts/cb_batch.py`, `tsa/fr_post.py`, `tsa/fr_quality.py`: French Chatterbox voices, trimming/pacing, PER quality gate.
 3. **VHF AM radio channel**
    - `tsa/radio4.py` + `tsa/torch_augment.py`: `Channel(style)(y, rng, role, interferer=None) -> (z, info)` for `atco2`, `uwb`, `wild` (lossy VoIP codecs, early PTT cut-offs, squelch chatter, co-channel crosstalk, noise-only negatives).
 4. **Streaming ASR (`asr/`)**
    - `train_nemotron.py`: fine-tunes `nvidia/nemotron-3.5-asr-streaming-0.6b` with HF Transformers (no NeMo); `rnnt_loss.py` is a pure-PyTorch RNN-T loss with a checkpointed time-sliced joint.
+   - `lm_decode.py`: exact RNN-T beam search with shallow fusion of a KN 4-gram on SentencePiece tokens trained on TSA text (`build` / `dev` grid / `test`), batched (`BatchDecoder`).
    - `make_synth.py` (parallel Piper corpus), `eval_asr.py` (ATCO2 / UWB / ATCOSIM at every latency), `atc_norm.py` (normaliser, TSA label conventions `tsa_relabel`, `SPELLFIX`), `error_analysis.py`, `weight_autopsy.py`.
 5. **Calibration**
    - `scripts/difficulty.py` (neutral listener: wav2vec2 trained on ATCOSIM only, + DNSMOS), `scripts/ltas_check.py` (200 Hz band LTAS, EN/FR).
@@ -44,16 +48,18 @@
 - **Blank/SOS embedding**: HF's decoder embedding lacks NeMo's `padding_idx=blank`; pin row `blank_token_id` to zero (value and gradient).
 - **Scale-aware learning rates**: `joint.head` is ~160× larger than ordinary layers and the tensors feeding it are tiny. With one flat lr, the LSTM predictor memorises the synthetic grammar (e.g. `by → bye`) while the encoder barely moves. Use Muon ×3 on encoder matrices, norms/biases ×0.2 without weight decay, front-end/projectors ×0.2, predictor 5e-6, and freeze the joint.
 - **Lookaheads**: train only on the supported set {0, 3, 6, 13}; latency = (lookahead + 1) × 80 ms.
-- **Data**: English only (`TSA_EN_ONLY=1`); drop rows with `qc_wer > QC_MAX_WER`; drop English rows whose label carries Czech courtesy words (real transcripts omit them); push-to-talk onset clipping (`--p-clip`), random input level (`TSA_GAIN_DB`).
+- **Data**: English only (`TSA_EN_ONLY=1`); drop rows with `qc_wer > QC_MAX_WER` (`QC_MAX_WER_ACCENT`, default 0.6, for L1-accented rows); `tsa_relabel` strips Czech courtesy words and maps warszawa/munchen to warsaw/munich, as UWB-ATCC transcripts do; push-to-talk onset clipping (`--p-clip`), random input level (`TSA_GAIN_DB`).
+- **RNN-T decoding**: allow up to 10 symbols per 80 ms frame (HF default). The streaming encoder emits bursts at chunk ends; with 2 symbols, ATCO2 greedy WER went from 25.5 % to 39 %.
+- **Many generators on one 40 GB GPU**: Kokoro with inline QC takes ~17 GB, training ~23 GB; CosyVoice processes OOM next to training. In job scripts, never wait with `pgrep -f <pattern>` written in the same command line: it matches itself.
 - The Nemotron front-end has no feature normalisation, but measured WER is insensitive to input level on real UWB (raw vs peak-normalised: 35.5 % vs 35.6 %).
 
 ## Current State (`v1.9.0`)
 - **Channel calibration (140 EN voices × 2 draws vs 300 real clips)**: LTAS error 0.45 dB (ATCO2) / 0.96 dB (UWB); neutral-listener WER 79.0 % vs 79.5 % real (ATCO2), 79.6 % vs 80.6 % (UWB); `wild` 75.3 %.
-- **Streaming ASR, best checkpoint (run5), real test sets, WER at 560 ms / 80 ms**: ATCO2 26.6 % / 30.4 %, UWB-ATCC 38.6 % / 43.5 %, ATCOSIM 13.1 % / 14.4 % (zero-shot base: 74.2 %, 81.7 %, 42.4 % at 560 ms). Callsign F1: 52.4 / 50.4 / 86.5.
-- Training data of that checkpoint: ~86 h Piper (TSA v1.7/v1.8 text) + ~19 h OmniVoice (designed and L1-cloned voices), all through on-the-fly `radio4`.
+- **Streaming ASR, best checkpoint (run19), real test sets, WER at 560 ms / 80 ms**: greedy ATCO2 25.0 % / 28.5 %, UWB-ATCC 33.8 % / 38.4 %, ATCOSIM 12.2 % / 13.7 %; with beam + TSA LM ATCO2 23.4 % / 26.4 %, UWB-ATCC 30.5 % / 34.4 %, ATCOSIM 11.5 % / 12.4 % (zero-shot base: 74.2 %, 81.7 %, 42.4 % at 560 ms).
+- Training data: Piper (v3/v4), OmniVoice (designed, L1-cloned, 1.8 k-speaker pool), Kokoro (plain and L1-accented), OpenVoice conversions, a little Chatterbox/CosyVoice; ~350 h, all through on-the-fly `radio4`.
 
 ## Known Limits & Next Steps
-- **ASR gap to target**: dev WER is ~50 % on clips < 2 s vs ~19 % on clips > 4 s. Homophones (`to/two`, `for/four`, `by/bye`) and some telephony (`aero flot`, `ryan air`, `klm`) remain error-prone; UWB test is ~12 pts harder than the UWB-train dev subset.
+- **ASR gap to target**: the dev set plateaus near 23 % (560 ms) across runs while synthetic dev reaches ~3 %. Pilots carry ~64 % of dev errors (33 % WER vs 12 % for controllers). The synthetic channel is already noisier and wider-band than UWB (estimated SNR median 18 vs 26 dB), so the remaining gap is voice/speaking style, not the channel. Dev WER is ~50 % on clips < 2 s vs ~19 % on clips > 4 s. Homophones (`to/two`, `for/four`, `by/bye`) and some telephony (`aero flot`, `ryan air`, `klm`) remain error-prone; UWB test is ~12 pts harder than the UWB-train dev subset.
 - **Next**: more 1–3 word turns; more L1-cloned voices; contextual biasing of callsigns/fixes and a phraseology LM at decoding time; rejection of non-English speech.
 - **UWB worst-case distortion**: synthetic DNSMOS SIG p10 2.69 vs 1.93 real; covered for now by the `wild` style (1.25).
 - **French voice pool**: 222 clean VoxPopuli FR speakers (all 15 shards screened); more needs another permissive French corpus.
