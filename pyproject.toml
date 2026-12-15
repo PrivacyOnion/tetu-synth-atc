@@ -42,6 +42,10 @@ asr = [
 omni = [
     "omnivoice",             # zero-shot TTS for asr/omni_synth.py
 ]
+kokoro = [
+    "kokoro>=0.9.4",         # second neural TTS for asr/kokoro_synth.py (Python < 3.13; see the README)
+    "misaki[en]>=0.9.4",
+]
 dev = [
     "pytest>=7.4",
 ]
