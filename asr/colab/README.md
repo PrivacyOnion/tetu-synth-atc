@@ -1,6 +1,6 @@
 # Running the ASR pipeline on Colab
 
-Helpers for driving Colab GPU/CPU VMs with the [`colab` CLI](https://github.com/googlecolab/colab-cli) instead of a notebook.
+Helpers for driving Colab GPU/CPU VMs with the `colab` command-line tool instead of a notebook.
 
 | File | Purpose |
 |---|---|
