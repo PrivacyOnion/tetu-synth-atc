@@ -28,7 +28,9 @@ from atc_norm import norm
 from tsa import atc_metrics as AM
 
 EVAL_DIR = os.environ.get('TSA_EVAL_DIR', os.path.join(os.path.dirname(_ROOT), 'evaldata'))
-CORPORA = {'atco2': 'atco2.parquet', 'uwb': 'uwb_test.parquet'}
+# atcosim = held-out generalisation check (Eurocontrol simulator speech, other speakers/conditions than the two
+# radio benchmarks). Never used for training or model selection; it only tells us whether gains are UWB/ATCO2-specific.
+CORPORA = {'atco2': 'atco2.parquet', 'uwb': 'uwb_test.parquet', 'atcosim': 'atcosim_test.parquet'}
 
 
 def load_corpus(name, max_samples=0, seed=5):

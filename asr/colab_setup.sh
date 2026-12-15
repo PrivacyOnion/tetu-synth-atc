@@ -20,5 +20,7 @@ mkdir -p /content/evaldata
   https://huggingface.co/datasets/Jzuluaga/atco2_corpus_1h/resolve/main/data/test-00000-of-00001-112f39d2f116a22b.parquet
 [ -f /content/evaldata/uwb_test.parquet ] || curl -sL -o /content/evaldata/uwb_test.parquet \
   https://huggingface.co/datasets/Jzuluaga/uwb_atcc/resolve/main/data/test-00000-of-00001-3a021115ca23c2a5.parquet
+[ -f /content/evaldata/atcosim_test.parquet ] || curl -sL -o /content/evaldata/atcosim_test.parquet \
+  https://huggingface.co/datasets/Jzuluaga/atcosim_corpus/resolve/main/data/test-00000-of-00001-01544bdf54b4ccf3.parquet
 python -c "import torch, transformers, omnivoice; print('torch', torch.__version__, 'tf', transformers.__version__, torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')"
 echo SETUP_OK
