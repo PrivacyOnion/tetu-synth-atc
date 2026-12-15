@@ -46,7 +46,7 @@ Python 3.13 / Colab A100 compatibility & exact install:
     "$C" -m pip install -q numpy==1.26.4 transformers==4.51.3 "huggingface-hub>=0.30,<1.0" \
       diffusers==0.29.0 conformer==0.3.2 HyperPyYAML==1.2.3 omegaconf==2.3.0 hydra-core==1.3.2 \
       inflect==7.3.1 librosa==0.10.2 lightning==2.2.4 matplotlib==3.7.5 modelscope==1.20.0 \
-      onnx==1.16.0 onnxruntime-gpu==1.20.1 protobuf==4.25 pyarrow==18.1.0 pydantic==2.7.0 \
+      onnx==1.16.0 onnxruntime-gpu==1.20.2 protobuf==4.25 pyarrow==18.1.0 pydantic==2.7.0 \
       pyworld==0.3.4 rich==13.7.1 soundfile==0.12.1 soxr einops regex tqdm wetext==0.0.4 \
       x-transformers==2.11.24
     "$C" -m pip install -q --no-build-isolation openai-whisper==20231117
