@@ -195,8 +195,9 @@ def test_minimal_turns_short_and_callsign_centred():
         u = T.Utt('en')
         kind = g._minimal(u, sc, cs, 'atco' if i % 2 else 'pilot')
         txt = u.transcript()
-        assert kind.startswith('minimal_') and cs['text'].split()[0] in txt
-        assert len(txt.split()) <= len(cs['text'].split()) + 6, txt
+        spoken = ' '.join(t[0] for t in cs['toks']('en') if t[0])
+        assert kind.startswith('minimal_') and spoken.split()[0] in txt.split(), (spoken, txt)   # digits are re-drawn
+        assert len(txt.split()) <= len(spoken.split()) + 6, txt
 
 
 def test_radio4_extreme_inputs_safe():
