@@ -86,7 +86,7 @@ class MixDataset(torch.utils.data.IterableDataset):
     def _one(self, rng, chans, src_rows, prev):
         r = src_rows[int(rng.integers(len(src_rows)))]
         clean = r.get('clean')
-        if clean and rng.random() < self.p_fly and os.path.exists(clean):
+        if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
             y = _load(clean)
             st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
             try:
