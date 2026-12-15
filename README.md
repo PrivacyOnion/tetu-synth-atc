@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart LR
-    A["1. Phraseology\natc_text.py / fr_gen.py"] --> B["2. Accents & TTS\nEN: Piper ONNX (21 L2)\nFR: Chatterbox 24 kHz"]
+    A["1. Phraseology\natc_text.py / fr_gen.py"] --> B["2. Accents & TTS\nEN: Piper ONNX (21 L2) + OmniVoice\nFR: Chatterbox 24 kHz"]
     B --> C["3. FR Cleanup & Gate\nfr_post.py / fr_quality.py\nPER <= 15% (<= 3 tries)"]
     C --> D["4. VHF AM Channel\nradio4.py\nATCO2 16k / UWB 8k / Wild OOD"]
     D --> E["5. Calibration\ndifficulty.py / ltas_check.py\nNeutral ASR · LTAS · DNSMOS"]
@@ -28,8 +28,8 @@ flowchart LR
 ### Core Components
 
 1. **Deterministic Bilingual Phraseology (`tsa/atc_text.py`, `tsa/fr_gen.py`)**
-   - Grounded in **47 real European & Francophone airports** (27 French-capable across France, Switzerland, Belgium, Luxembourg + 20 European/UK hubs) with authentic runways, **513 unique real ICAO waypoints/VORs** plus procedural 5-letter pronounceable fixes (18% OOV generalization), authentic ATC units, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`, including **8.33 kHz** European channel spacing).
-   - **76 weighted airlines**, General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word short turns, paired coherent exchanges (`sample_exchange()`), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
+   - **50 real scenarios** (French-speaking airports, European/UK hubs, Praha/Brno/Bratislava, Sydney and the Praha ACC en-route sector) with authentic runways, **591 real ICAO waypoints/VORs** plus procedural 5-letter fixes, authentic ATC units, en-route phraseology, local greetings, and realistic VHF frequency bands (`gnd 121–122 MHz`, `twr 118–120 MHz`, `ctl 124–136 MHz`, including **8.33 kHz** European channel spacing).
+   - **140 airline telephony designators** (scenario-specific traffic mixes), General Aviation registrations across 18 country prefixes with realistic abbreviation (`F-GABC → F-BC`), helicopters, realistic callsign placement (controller first, pilot readback last), Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word short turns, paired coherent exchanges (`sample_exchange()`), and minority special-case exchanges (self-corrections, blocked/stepped-on calls, *pan pan*, minimum fuel).
    - **French SERA.14035 number rules** (`Num` class: pairs, hundreds, Swiss *septante/nonante/huitante*) and **English ICAO digits** (`tree`, `fife`, `niner`, `double/triple`).
    - **Decoupled ASR labels vs. TTS text**: normalized lowercase transcripts (ATCO2 style) separated from prosodic commas, multi-language code-switching segments (`Utt.segments()`), and 101 French pronunciation respellings (`TTS_RESPELL`).
    - Automated domain audits (`scripts/audit_text_fr.py`, `scripts/audit_text_en.py`) validating invariants across thousands of generated EN/FR utterances (`--strict` CI exit code).
@@ -63,37 +63,6 @@ TSA strictly separates the **normalized ASR target transcript** from the **TTS p
 | **EN** | ATCO (`LSGG`) | `volotea one eight nine golf taxi holding point alfa two runway zero four via yankee turn right direct xiril` | `volotea one eight nine golf, taxi holding point alpha two runway zero four via yankee, turn right direct xiril` |
 | **FR** | ATCO (`LSGS`) | `swiss soixante quinze montez niveau deux cent vingt` | `Souisse soixante quinze, montez niveau deux cent vingt.` |
 
-Example metadata sidecar entry (produced by `scripts/run_lot.py` / `radio4.py`):
-
-```json
-{
-  "id": "fr01",
-  "text": "swiss soixante quinze montez niveau deux cent vingt",
-  "lang": "fr",
-  "role": "atco",
-  "style": "atco2",
-  "scenario": "LSGS",
-  "tts": {
-    "engine": "chatterbox-multilingual",
-    "speaker": "vox2_1234_m",
-    "tts_text": "Souisse soixante quinze, montez niveau deux cent vingt.",
-    "syl_rate": 5.42,
-    "per": 0.064,
-    "attempts": 1,
-    "breaths_removed": 0
-  },
-  "channel": {
-    "style": "atco2",
-    "scene": "room",
-    "alc_gr_db": 7.4,
-    "cnr": 18.2,
-    "receiver": "sdr",
-    "speech_span": [0.24, 3.18]
-  },
-  "version": "v1.6.0"
-}
-```
-
 ---
 
 ## Objective Calibration Results (`v1.3.0`)
@@ -111,8 +80,6 @@ Two independent judges evaluate a 140-voice English bank (`2 draws/voice = 280 c
 | **ATCO2** (16 kHz SDR) | **`0.45 dB`** | **`79.0%`** / **79.5%** | **`61%`** / **63%** | `1.82 / 3.38 / 3.57` / `1.35 / 3.17 / 3.48` | `1.27 / 2.21 / 3.40` / `1.19 / 2.07 / 2.91` |
 | **UWB-ATCC** (8 kHz Tower, `bad=0.20`) | **`0.96 dB`** | **`79.6%`** / **80.6%** | **`62%`** / **60%** | `2.69 / 3.35 / 3.50` / `1.93 / 3.13 / 3.45` | `1.87 / 2.85 / 3.73` / `1.83 / 2.99 / 3.73` |
 | **`wild` (OOD Generalization)** | *diverse* | **`75.3%`** (`p25=57%`) | **`61%`** | **`1.25 / 3.20 / 3.53`** *(spans clean → harsh)* | `1.15 / 2.10 / 3.46` |
-
-> *Calibration findings (`v1.3.0`): Re-verifying UWB with `bad=0.20` brought Neutral Listener WER to `79.6%` (vs `80.6%` real) and Very Hard clips to `62%` (vs `60%` real) with identical BAK quantiles (`p10=1.87 vs 1.83`, `p90=3.73 vs 3.73`). A 3-point overdrive sweep confirmed that raising UWB clipping/drive degrades WER (`83.6–86.9%`) without closing `SIG p10`, so UWB defaults stay locked while `wild` (`SIG p10 = 1.25`) covers harsh speech-distortion edge cases. French voices receive a `-2.5 dB` high shelf above `2 kHz` before `radio4`.*
 
 ---
 
@@ -192,8 +159,8 @@ tetu-synth-atc/
 ├── scripts/                  # CLI workflows (generation, calibration, audit)
 │   ├── run_lot.py            # 3-phase bilingual test lot runner (voices / repost / final)
 │   ├── generate_dataset.py   # Production bilingual CLI (speaker-disjoint train/val, Parquet)
-│   ├── eval_asr.py           # Standardized held-out ATCO2/UWB ASR evaluator (atc_metrics)
-│   ├── train_asr_benchmark.py# End-to-end wav2vec2 fine-tuning & ablation benchmark harness
+│   ├── eval_asr.py           # Legacy wav2vec2 evaluator (current one: asr/eval_asr.py)
+│   ├── train_asr_benchmark.py# Legacy wav2vec2 fine-tuning harness (superseded by asr/)
 │   ├── cb_batch.py           # Resumable Chatterbox Multilingual batch runner
 │   ├── difficulty.py         # Neutral listener + DNSMOS calibration
 │   ├── ltas_check.py         # 200 Hz LTAS real vs synthetic comparison (--lang en|fr)
@@ -333,23 +300,6 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/ltas_check.py uwb
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 scripts/difficulty.py uwb '' 2
 ```
 
-### 6. Generate a Bilingual Test Lot (`scripts/run_lot.py`)
-
-> **Prerequisites**: extract the 8-second French prompts once via `python3 scripts/select_refs.py vox_refs2` (using `$TSA_VOX_PARQUET`), and ensure the frozen English reference lot (`iter/v4.8`, or another `EN_TAG`) is available if running Phase 3 (`final`).
-
-```bash
-RECIPE='{"exag":[0.3,0.4],"cfg":[0.45,0.55],"temp":0.7,"fast":1.2,"p_fast":0.3,"cfg_fast":[0.55,0.65],"p_female":0.35,"per_max":0.15}'
-
-# Phase 1: Synthesize French candidates (Chatterbox) + PER quality gate (<= 3 tries)
-python3 scripts/run_lot.py voices lot1 v4.8 26 "$RECIPE"
-
-# Phase 2 (optional): Re-run post-processing without re-running TTS
-python3 scripts/run_lot.py repost lot1 v4.8 26 "$RECIPE"
-
-# Phase 3: Apply radio4 VHF channel to FR + EN voices and write report.json
-python3 scripts/run_lot.py final lot1 v4.8 26 "$RECIPE"
-```
-
 ---
 
 ## Environment Variables (`tsa/paths.py`)
@@ -368,6 +318,10 @@ All paths default relative to the repository root and can be overridden via `TSA
 | `TSA_OUT_DIR` | `./output` | Production output directory |
 | `CB_DEVICE` | auto (`cuda`/`cpu`) | Device override for `scripts/cb_batch.py` |
 | `CB_THREADS` | `2` | CPU thread cap for Chatterbox |
+| `TSA_SCEN_BOOST` | – | English scenario weight multipliers, e.g. `LKAA:2,LKPR:1.3` |
+| `TSA_EN_ONLY` | `0` | `1` = drop non-English rows in `asr/train_nemotron.py` |
+| `TSA_GAIN_DB` | `-42,-12` | Random active-speech RMS range (dBFS) during ASR training |
+| `QC_MAX_WER` | `0.35` | Drop synthetic utterances whose TTS round-trip WER exceeds this |
 
 > **Hardware tip**: `cb_batch.py` automatically uses CUDA when available and falls back to CPU. On limited CPU-only hardware, avoid running two heavy jobs concurrently (Chatterbox, ASR scoring, DNSMOS).
 
@@ -383,26 +337,19 @@ All paths default relative to the repository root and can be overridden via `TSA
 
 ## Known Limitations & Roadmap
 
-### Completed (`v1.0.0 → v1.6.0`)
-- [x] **Cross-platform portability & IO safety (`v1.0.1`)**: pure-Python `scripts/get_models.py`, explicit UTF-8 context managers, Windows/POSIX `TSA_CB_PYTHON`, French TTS comma cap (`0` violations across 5,000 utterances), strict CI exit code in `audit_text_fr.py --strict`.
-- [x] **Packaging, tests & production CLI (`v1.1.0`)**: `pyproject.toml`, dual-mode `from tsa import ...`, 33-test `pytest` suite, `scripts/generate_dataset.py` with strictly speaker-disjoint `train/val` splits (`force_speaker` enforced for both EN & FR), resumable JSONL manifests, and Parquet export.
-- [x] **Out-of-distribution generalization (`v1.1.0`)**: `wild` radio channel (`voip_stream`, `handheld_harsh`, physical RF `heterodyne` double-transmission beat tones, `clean_digital`) plus special-case ATC exchanges (*correction*, blocked calls, *pan pan*, minimum fuel).
-- [x] **Expanded European geography & clean tooling (`v1.2.0`)**: 47 real airports (27 francophone + 20 European/UK hubs), 513 unique real waypoints + procedural 5-letter fixes in both EN and FR, 76 airlines, multi-shard `select_refs.py`, `scripts/audit_text_en.py`, and renamed `scripts/run_lot.py`.
-- [x] **Quantitative Calibration Verification & 3× FR Speaker Pool (`v1.3.0`)**: verified ATCO2 (`0.45 dB LTAS`, `79.0% vs 79.5% WER`), UWB `bad=0.20` (`0.96 dB LTAS`, `79.6% vs 80.6% WER`, `62% vs 60% Very Hard`), `wild` OOD benchmark (`75.3% WER`, `SIG p10=1.25`), expanded VoxPopuli FR pool from **54 → 163 screened speakers** (315 unique, 51 F / 112 M), and added incremental `--merge-csv` support to `scripts/select_refs.py`.
-- [x] **Deep Self-Audit & Independent Subagent Hardening (`v1.3.1`)**: strict `force_speaker` train/val leakage enforcement, EN retry loop & clean non-resume `_fr_cand` purge, `flap_t`/`r_tap` L2 accent ordering fix, local European ATCO accents across all 47 airports, `œ → oe` French WER fix, 100% ASCII EN transcripts, unit-aware VHF bands, DSP `inf`/`NaN`/short-audio guards, and atomic/symlink-safe `get_models.py`.
-- [x] **100% VoxPopuli FR Coverage & Filter-Aware Merge (`v1.4.0`)**: screened all **15/15 VoxPopuli FR shards** (52,260 segments across `test`, `validation`, `train0..12`), upgrading `select_refs.merge_catalogs()` to prioritize quality-gate-passing segments and scaling the screened French voice pool to 320 unique speakers; lazy-imported ML backends in `voices.py`/`fr_quality.py` and expanded offline tests.
-- [x] **Production Red-Team Hardening & Packaging (`v1.4.1`)**: fixed silent `l2:*` accent drop (`gen4.py` + `generate_dataset.py` routing `l2:*` → `l2arctic` and native → native EN), stratified train/val speaker splits by gender (FR) & model (EN) with gender-preserving retries, bounded `passes_radio_filter()` (`art_rate <= 9.0`, `t20 <= 85 ms`, `seg_dur >= 4.5 s` → **222 clean FR speakers, 72 F / 150 M**), chunked bounded-RAM FR synthesis (`--fr-chunk-size`, `--clean-cache`, `rejected_fr.jsonl`), distributed `--shard-index`/`--num-shards`, uniform HF Parquet schema (`--embed-audio`), separated `atempo`/`rb` prompt caches, bundled `data/` in non-editable wheel builds, removed dead `data/ref/` pickles, trimmed `get_models.py` default to the 21 active EN models, and switched `gen_en_bank.py` default gate to ATCOSIM-only ASR.
-- [x] **Aviation Metrics & On-the-Fly Augmentation (`v1.5.0`)**: `tsa/atc_metrics.py` (WER, CER, Digit WER, Callsign Exact/F1), `tsa/torch_augment.py` (`RadioAugment` + `ATCRadioCollator`), `scripts/eval_asr.py`, `scripts/train_asr_benchmark.py` (first wav2vec2 proof of concept, superseded by the Nemotron pipeline in `asr/`), and end-to-end `generate_dataset.py` + embedded-audio HF Parquet export.
-- [x] **Acoustic Realism, Richer Phraseology & GPU-Batched French Tooling (`v1.6.0`)**: upgraded `tsa/radio4.py` & `tsa/torch_augment.py` with lossy MP3/Opus streaming codecs (`voip_stream`), early PTT release cut-offs, weak-carrier `squelch_chatter` dropouts (`handheld_harsh`), real 2-voice AM co-channel crosstalk (`heterodyne` `interferer` + `ATCRadioCollator`), and `noise_only()` VHF noise/squelch negative clips (`--noise-only-ratio` in `generate_dataset.py`); enriched EN/FR phraseology with 8.33 kHz channel spacing, Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word FR short turns, 101-entry `TTS_RESPELL`, accurate FR `code_switch` tagging, and paired `sample_exchange()` ATCO→Pilot turns; added GPU-batched `fr_quality.asr_batch()`, `scripts/gen_fr_bank.py` (with optional cross-lingual L2 French prompts), and `--lang fr` support in `scripts/ltas_check.py`.
-
-- [x] **Corpus fixes from ASR error analysis (`v1.7.0`)**: split airline telephony (`speed bird`, `aero flot`, `sun express`…), `standby`, untranscribed hesitations (`Utt.hes`), local-language pronunciation of `praha` / `ruzyne` / `brno` / `stefanik`, new `LZIB` (Bratislava) and `YSSY` (Sydney) scenarios with home-base airline mixes.
-- [x] **En-route phraseology & streaming ASR pipeline (`v1.8.0`)**: `LKAA` Praha ACC scenario (70 fixes, sector hand-offs, 49 new telephony designators), `Gen._enroute` (level constraints, requested levels, own navigation, ride reports, courtesy talk, contractions), `TSA_SCEN_BOOST`, OmniVoice voice engine, and the `asr/` Nemotron fine-tuning, evaluation and diagnostics toolkit (see *Streaming ASR* above).
+### Changelog
+- **v1.8.0** – Praha ACC en-route sector (`LKAA`) and en-route phraseology, 49 new telephony designators, `TSA_SCEN_BOOST`, OmniVoice voice engine, `asr/` streaming-ASR toolkit.
+- **v1.7.0** – fixes from ASR error analysis: split telephony (`speed bird`, `aero flot`…), `standby`, untranscribed hesitations, local pronunciation of `praha`/`ruzyne`/`brno`/`stefanik`, `LZIB` and `YSSY` scenarios.
+- **v1.6.0** – lossy streaming codecs, early PTT cut-offs, squelch chatter, real 2-voice co-channel crosstalk, noise-only negative clips; Mach speeds, gusts, climb rates, disfluencies, paired ATCO→pilot exchanges; GPU-batched French QC.
+- **v1.5.0** – aviation metrics (`tsa/atc_metrics.py`), on-the-fly `RadioAugment`, embedded-audio Parquet export.
+- **v1.4.x** – full VoxPopuli FR screening (222 clean French voices), L2 accent routing fix, stratified speaker-disjoint splits, sharded generation.
+- **v1.3.x** – quantitative channel calibration against ATCO2/UWB (table above), leakage and DSP hardening.
+- **v1.0–v1.2** – packaging, tests, production CLI, `wild` OOD channel, European geography.
 
 ### Remaining Limitations & Future Work
 - **ASR still far from the ≤ 7 % WER target**: short clips (< 2 s) remain at ~50 % WER on dev; homophones such as `to/two`, `for/four` and `by/bye` persist. Planned next steps: more 1–3 word turns, contextual biasing of callsigns and fixes at decoding time, a phraseology LM for shallow fusion, and English-only non-speech/foreign-language rejection.
-- **UWB-only DNSMOS SIG p10 (`2.69` synth vs `1.93` real)**: measured overdrive sweeps confirmed blanket TX clipping harms WER without lowering `SIG p10`; the mixed training pipeline (`40% ATCO2 / 40% UWB / 20% Wild`) compensates via `wild` (`SIG p10 = 1.25`), while isolating UWB-specific worst-10% distortion (e.g., localized RF dropouts) remains optional polish.
+- **UWB worst-case distortion**: synthetic UWB DNSMOS SIG p10 is `2.69` vs `1.93` real; the `wild` style (`SIG p10 = 1.25`) covers the harshest cases for now.
 - **Additional French voice corpora**: 100% of VoxPopuli FR (15/15 shards → 225 screened / 320 unique speakers) is now cataloged; scaling beyond 225 FR speakers requires adding a second CC0/permissive French speech corpus (e.g., MLS French / Common Voice FR).
-- **French intelligibility metric**: general-domain French ASR does not know ATC callsigns — continue tracking phoneme error rate (`per()`) rather than raw WER and enforce strict rejection (`PER > 0.15`) during production generation.
 - **GitHub Actions CI activation**: copy `scripts/ci_workflow.yml` to `.github/workflows/ci.yml` after granting `workflow` OAuth scope (`gh auth refresh -s workflow`).
 - **French L2 accents in Chatterbox**: currently L2 phonological transfer runs on Piper ONNX (21 EN / 4 FR profiles); extending multi-accent French delivery to neural prompt-based TTS remains future work.
 
