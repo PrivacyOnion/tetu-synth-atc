@@ -127,8 +127,9 @@ def encode(model, processor, wavs, lookahead, batch_size=16):
         idx = order[i:i + batch_size]
         inp = processor([np.asarray(wavs[j], np.float32) for j in idx], sampling_rate=16000, language='en-US',
                         return_tensors='pt')
-        with torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16):
-            enc = model.get_audio_features(input_features=inp['input_features'].to(dev),
+        dt = next(model.parameters()).dtype
+        with torch.inference_mode():                     # features cast to the model dtype, exactly as generate() is fed
+            enc = model.get_audio_features(input_features=inp['input_features'].to(dev, dt),
                                            attention_mask=inp['attention_mask'].to(dev),
                                            num_lookahead_tokens=lookahead, prompt_ids=inp['prompt_ids'].to(dev))
         h = enc.pooler_output.to(next(model.parameters()).dtype)
@@ -144,7 +145,7 @@ def encode(model, processor, wavs, lookahead, batch_size=16):
 
 
 class Decoder:
-    def __init__(self, model, lm=None, lm_weight=0.0, len_bonus=0.0, beam=4, max_sym=2, topk=8, blank_bias=0.0):
+    def __init__(self, model, lm=None, lm_weight=0.0, len_bonus=0.0, beam=4, max_sym=10, topk=8, blank_bias=0.0):
         import torch
         self.torch = torch
         self.m, self.lm = model, lm
@@ -382,7 +383,7 @@ def main(argv=None):
     ap.add_argument('--len-bonus', type=float, default=0.0)
     ap.add_argument('--beam', type=int, default=4)
     ap.add_argument('--batch', type=int, default=16, help='utterances per search batch (0 or 1 for single decoding)')
-    ap.add_argument('--max-sym', type=int, default=2)
+    ap.add_argument('--max-sym', type=int, default=10, help='max tokens per 80 ms frame: the streaming encoder emits in bursts at chunk ends, 2 dropped word pieces')
     ap.add_argument('--blank-bias', type=float, default=0.0)
     a = ap.parse_args(argv)
     {'build': build, 'dev': dev, 'test': test}[a.mode](a)
