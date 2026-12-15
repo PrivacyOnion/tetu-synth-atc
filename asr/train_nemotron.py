@@ -1,0 +1,338 @@
+"""Fine-tune nvidia/nemotron-3.5-asr-streaming-0.6b on TSA synthetic ATC speech (plain PyTorch + transformers).
+
+Key points
+- Multi-latency cache-aware training: every step samples a right context r in {0,1,3,6,13} (80 ms .. 1.12 s) and
+  runs the encoder with the exact chunked-limited mask used in streaming, so ONE model serves every latency.
+- Long-form robustness: with prob --p-concat, 2-4 transmissions are concatenated (with radio gaps) into a
+  single 5-20 s training clip, so 20 s real segments are in-distribution.
+- On-the-fly physical VHF radio (tsa.radio4) from the clean TTS render with prob --p-fly (infinite channel
+  diversity), otherwise one of the pre-rendered radio realisations is used.
+- Memory-safe RNN-T: the (B, T, U+1, V=13k) joint is computed and back-propagated in micro-batches
+  (--joint-chunk) with gradients accumulated into the detached encoder/decoder outputs.
+- Targets are normalised ATC words (lowercase, no punctuation, numbers spelled) = the evaluation convention.
+- Model selection never touches the test sets: dev = a fixed subset of UWB-ATCC *train* split (and/or synth val).
+
+usage (Colab):
+  python asr/train_nemotron.py --train synth/v1/manifest.jsonl:1.0 --dev-uwb-train 400 --out runs/ft_v1
+"""
+import argparse
+import io
+import json
+import math
+import os
+import random
+import sys
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+for _d in (_HERE, _ROOT, os.path.join(_ROOT, 'tsa')):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
+
+import numpy as np
+import soundfile as sf
+import torch
+
+from atc_norm import norm
+
+LOOKAHEADS = (0, 1, 3, 6, 13)
+LA_WEIGHTS = (0.25, 0.15, 0.15, 0.3, 0.15)   # emphasise 80 ms and 560 ms deployment points
+SR = 16000
+
+
+# ----------------------------------------------------------------------------------------------- data
+def read_manifest(spec):
+    path, _, w = spec.partition(':')
+    rows = []
+    with open(path, encoding='utf-8') as f:
+        for l in f:
+            if l.strip():
+                r = json.loads(l)
+                r['text'] = norm(r['text'])
+                if r['text'] and 0.4 <= r['duration'] <= 25:
+                    rows.append(r)
+    return rows, float(w or 1.0)
+
+
+def _load(path):
+    y, sr = sf.read(path, dtype='float32')
+    if y.ndim > 1:
+        y = y.mean(1)
+    if sr != SR:
+        import soxr
+        y = soxr.resample(y, sr, SR).astype(np.float32)
+    return y
+
+
+class MixDataset(torch.utils.data.IterableDataset):
+    """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
+
+    def __init__(self, sources, p_fly=0.5, p_concat=0.25, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
+                 style_w=(0.4, 0.4, 0.2), seed=0):
+        self.sources = sources            # list of (rows, weight)
+        self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
+        self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
+        self.seed = seed
+
+    def _one(self, rng, chans, src_rows, prev):
+        r = src_rows[int(rng.integers(len(src_rows)))]
+        clean = r.get('clean')
+        if clean and rng.random() < self.p_fly and os.path.exists(clean):
+            y = _load(clean)
+            st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
+            try:
+                y, _ = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
+            except Exception:
+                y = _load(r['audio_filepath'])
+        else:
+            y = _load(r['audio_filepath'])
+        y = np.asarray(y, np.float32)
+        return y / (np.abs(y).max() + 1e-9) * 0.9, r
+
+    def __iter__(self):
+        from tsa import radio4 as R4
+        wi = torch.utils.data.get_worker_info()
+        wid = wi.id if wi else 0
+        rng = np.random.default_rng(self.seed * 9973 + wid + int(time.time()) % 100000)
+        chans = {s: R4.Channel(style=s) for s in self.styles}
+        ws = np.array([w for _, w in self.sources], dtype=np.float64)
+        ws /= ws.sum()
+        prev = None
+        while True:
+            rows = self.sources[int(rng.choice(len(self.sources), p=ws))][0]
+            y, r = self._one(rng, chans, rows, prev)
+            texts, lang = [r['text']], r.get('target_lang', 'en-US')
+            if rng.random() < self.p_concat:
+                for _ in range(int(rng.integers(1, 4))):
+                    y2, r2 = self._one(rng, chans, rows, prev)
+                    if r2.get('target_lang', 'en-US') != lang:
+                        continue
+                    gap = np.zeros(int(rng.uniform(0.15, 1.2) * SR), np.float32)
+                    gap += rng.standard_normal(len(gap)).astype(np.float32) * 10 ** (rng.uniform(-70, -45) / 20)
+                    if (len(y) + len(gap) + len(y2)) / SR > self.max_dur:
+                        break
+                    y = np.concatenate([y, gap, y2 * rng.uniform(0.5, 1.0)])
+                    texts.append(r2['text'])
+            prev = y if len(y) < 12 * SR else None
+            yield {'audio': y, 'text': ' '.join(texts), 'lang': lang}
+
+
+def batches(ds_iter, max_batch_sec, pool=256):
+    """Pull `pool` items, sort by length, cut into duration-capped batches (cost ~ padded seconds)."""
+    buf = []
+    for it in ds_iter:
+        buf.append(it)
+        if len(buf) < pool:
+            continue
+        buf.sort(key=lambda x: len(x['audio']))
+        out, cur = [], []
+        for x in buf:
+            if cur and (len(cur) + 1) * len(x['audio']) / SR > max_batch_sec:
+                out.append(cur)
+                cur = []
+            cur.append(x)
+        if cur:
+            out.append(cur)
+        random.shuffle(out)
+        for b in out:
+            yield b
+        buf = []
+
+
+# --------------------------------------------------------------------------------------------- model
+def spec_augment(feats, rng, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
+    """feats: (B, T, F). In-place zero masks (features are already normalised -> 0 = mean)."""
+    B, T, F = feats.shape
+    for b in range(B):
+        for _ in range(n_freq):
+            w = int(rng.integers(0, f_w + 1))
+            f0 = int(rng.integers(0, max(1, F - w)))
+            feats[b, :, f0:f0 + w] = 0
+        tw = max(1, int(T * t_frac))
+        for _ in range(n_time):
+            w = int(rng.integers(0, tw + 1))
+            t0 = int(rng.integers(0, max(1, T - w)))
+            feats[b, t0:t0 + w, :] = 0
+    return feats
+
+
+def rnnt_step(model, processor, batch, lookahead, device, rng, joint_chunk=4, specaug=True):
+    import torchaudio
+    tok = processor.tokenizer
+    blank = model.config.blank_token_id
+    wavs = [b['audio'] for b in batch]
+    inp = processor(wavs, sampling_rate=SR, language=[b['lang'] for b in batch], return_tensors='pt')
+    feats = inp['input_features'].to(device)
+    if specaug:
+        feats = spec_augment(feats, rng)
+    att = inp['attention_mask'].to(device)
+    prompt_ids = inp['prompt_ids'].to(device)
+    labels = [tok(b['text'], add_special_tokens=False).input_ids for b in batch]
+    U = max(len(l) for l in labels)
+    lab = torch.full((len(batch), U), blank, dtype=torch.long)
+    for i, l in enumerate(labels):
+        lab[i, :len(l)] = torch.tensor(l)
+    lab = lab.to(device)
+    lab_len = torch.tensor([len(l) for l in labels], device=device)
+
+    with torch.autocast('cuda', dtype=torch.bfloat16):
+        enc = model.get_audio_features(input_features=feats, attention_mask=att, num_lookahead_tokens=lookahead,
+                                       prompt_ids=prompt_ids)
+        h = enc.pooler_output                                   # (B, T, D)
+        T_len = enc.attention_mask.sum(-1) if getattr(enc, 'attention_mask', None) is not None else None
+        dec_in = torch.cat([torch.full((len(batch), 1), blank, dtype=torch.long, device=device), lab], 1)
+        g = model.decoder(dec_in)                               # (B, U+1, D)
+    if T_len is None:  # fall back to subsampling arithmetic
+        T_len = torch.ceil(att.sum(-1).float() / (att.shape[1] / h.shape[1])).long().clamp(max=h.shape[1])
+    h_d = h.detach().requires_grad_(True)
+    g_d = g.detach().requires_grad_(True)
+    total, n_tok = 0.0, float(lab_len.sum())
+    for s in range(0, len(batch), joint_chunk):
+        e = slice(s, s + joint_chunk)
+        Tm, Um = int(T_len[e].max()), int(lab_len[e].max())
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            logits = model.joint(encoder_hidden_states=h_d[e, :Tm, None, :],
+                                 decoder_hidden_states=g_d[e, None, :Um + 1, :])
+        losses = torchaudio.functional.rnnt_loss(logits.float(), lab[e, :Um].int().contiguous(),
+                                                 T_len[e].int(), lab_len[e].int(), blank=blank,
+                                                 reduction='none', clamp=-1)
+        loss = losses.sum() / n_tok                         # mean_volume over the whole batch
+        loss.backward()
+        total += float(loss)
+        del logits, losses, loss
+    torch.autograd.backward([h, g], [h_d.grad, g_d.grad])
+    return total
+
+
+# ---------------------------------------------------------------------------------------------- dev
+def load_dev_uwb_train(n, seed=11):
+    """Fixed subset of the UWB-ATCC TRAIN split (never the test split) for checkpoint selection."""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+    p = hf_hub_download('Jzuluaga/uwb_atcc', 'data/train-00000-of-00002-4a9602acfde9f517.parquet', repo_type='dataset')
+    df = pd.read_parquet(p).sample(n, random_state=seed)
+    items = []
+    for _, row in df.iterrows():
+        y, sr = sf.read(io.BytesIO(row['audio']['bytes']), dtype='float32')
+        if sr != SR:
+            import soxr
+            y = soxr.resample(y, sr, SR).astype(np.float32)
+        ref = norm(row['text'])
+        if ref:
+            items.append({'id': str(row['id']), 'audio': y, 'ref': ref})
+    return items
+
+
+def dev_eval(model, processor, items, lookaheads=(0, 6)):
+    import eval_asr as E
+    model.eval()
+    out = {}
+    for la in lookaheads:
+        hyps = E.transcribe(model, processor, [it['audio'] for it in items], la, 'en-US', 32)
+        summ, _ = E.score(items, hyps)
+        out[la] = summ['wer_pct']
+    model.train()
+    return out
+
+
+# --------------------------------------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--model', default='nvidia/nemotron-3.5-asr-streaming-0.6b')
+    ap.add_argument('--train', required=True, help='comma list of manifest.jsonl[:weight]')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--steps', type=int, default=6000)
+    ap.add_argument('--lr', type=float, default=3e-5)
+    ap.add_argument('--warmup', type=int, default=500)
+    ap.add_argument('--wd', type=float, default=1e-3)
+    ap.add_argument('--batch-sec', type=float, default=240.0, help='padded audio seconds per optimizer step')
+    ap.add_argument('--joint-chunk', type=int, default=4)
+    ap.add_argument('--p-fly', type=float, default=0.5)
+    ap.add_argument('--p-concat', type=float, default=0.25)
+    ap.add_argument('--max-dur', type=float, default=20.0)
+    ap.add_argument('--workers', type=int, default=8)
+    ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
+    ap.add_argument('--dev-uwb-train', type=int, default=400)
+    ap.add_argument('--eval-every', type=int, default=1000)
+    ap.add_argument('--seed', type=int, default=0)
+    a = ap.parse_args(argv)
+
+    from transformers import AutoModelForRNNT, AutoProcessor
+    os.makedirs(a.out, exist_ok=True)
+    torch.manual_seed(a.seed)
+    rng = np.random.default_rng(a.seed)
+    device = 'cuda'
+    processor = AutoProcessor.from_pretrained(a.model)
+    model = AutoModelForRNNT.from_pretrained(a.model, dtype=torch.float32).to(device)
+    model.train()
+    if a.freeze_pre:
+        for n, p in model.named_parameters():
+            if 'subsampling' in n or 'pre_encode' in n:
+                p.requires_grad_(False)
+    params = [p for p in model.parameters() if p.requires_grad]
+    print(f'trainable params: {sum(p.numel() for p in params) / 1e6:.1f}M', flush=True)
+    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / a.warmup) * (
+        0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0, s - a.warmup) / max(1, a.steps - a.warmup))))))
+
+    sources = [read_manifest(s) for s in a.train.split(',')]
+    for (rows, w), s in zip(sources, a.train.split(',')):
+        print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
+    ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, max_dur=a.max_dur, seed=a.seed)
+    dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
+                                     persistent_workers=True)
+    dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
+    log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
+    if dev:
+        d0 = dev_eval(model, processor, dev)
+        print(f'[dev step 0] {d0}', flush=True)
+        log.write(json.dumps({'step': 0, 'dev': d0}) + '\n')
+    best = float('inf')
+    t0, sec_seen, run_loss = time.time(), 0.0, []
+    it = batches(iter(dl), a.batch_sec)
+    for step in range(1, a.steps + 1):
+        batch = next(it)
+        la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
+        try:
+            loss = rnnt_step(model, processor, batch, la, device, rng, a.joint_chunk)
+        except torch.OutOfMemoryError:
+            opt.zero_grad(set_to_none=True)
+            torch.cuda.empty_cache()
+            print(f'OOM at step {step} (B={len(batch)}, maxdur={max(len(b["audio"]) for b in batch) / SR:.1f}s) - skipped', flush=True)
+            continue
+        gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+        if not math.isfinite(loss) or not torch.isfinite(gn):
+            opt.zero_grad(set_to_none=True)
+            continue
+        opt.step()
+        sched.step()
+        opt.zero_grad(set_to_none=True)
+        run_loss.append(loss)
+        sec_seen += sum(len(b['audio']) for b in batch) / SR
+        if step % 50 == 0:
+            el = time.time() - t0
+            msg = {'step': step, 'loss': round(float(np.mean(run_loss)), 4), 'gn': round(float(gn), 2),
+                   'lr': sched.get_last_lr()[0], 'audio_h': round(sec_seen / 3600, 2), 'h_per_h': round(sec_seen / el, 1),
+                   'mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 1)}
+            print(json.dumps(msg), flush=True)
+            log.write(json.dumps(msg) + '\n')
+            log.flush()
+            run_loss = []
+        if dev and (step % a.eval_every == 0 or step == a.steps):
+            d = dev_eval(model, processor, dev)
+            print(f'[dev step {step}] {d}', flush=True)
+            log.write(json.dumps({'step': step, 'dev': d}) + '\n')
+            score = float(np.mean(list(d.values())))
+            if score < best:
+                best = score
+                model.save_pretrained(os.path.join(a.out, 'best'))
+                processor.save_pretrained(os.path.join(a.out, 'best'))
+                print(f'  -> new best {best:.2f}, saved', flush=True)
+    model.save_pretrained(os.path.join(a.out, 'last'))
+    processor.save_pretrained(os.path.join(a.out, 'last'))
+    print('done', flush=True)
+
+
+if __name__ == '__main__':
+    main()
