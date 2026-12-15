@@ -665,3 +665,19 @@ def test_czech_greetings_spoken_not_labelled():
     assert n_spoken > 10
     assert tsa_relabel('ahoj praha radar dobry den lufthansa one warszawa radar munchen') == \
         'praha radar lufthansa one warsaw radar munich'
+
+
+def test_tempo_augment_variable_rate():
+    import random as _r
+    import torch
+    sys.path.insert(0, os.path.join(ROOT, 'asr'))
+    import train_nemotron as TR
+    feats = torch.arange(400, dtype=torch.float32)[None, :, None].repeat(2, 1, 4)
+    att = torch.ones(2, 400, dtype=torch.long)
+    f, a = TR.tempo_augment(feats.clone(), att, _r.Random(0), p=1.0, rate=(1.3, 1.3), vary=0.3)
+    m = int(a[0].sum())
+    assert abs(m - 400 / 1.3) <= 1 and (a[0, m:] == 0).all()
+    x = f[0, :m, 0]
+    assert x[0] == 0 and abs(float(x[-1]) - 399) < 1e-3          # covers the whole utterance
+    d = x[1:] - x[:-1]
+    assert (d > 0).all() and float(d.max() / d.min()) > 1.3     # monotonic, with a varying local rate

@@ -265,11 +265,13 @@ def voice_augment(feats, rng, att=None, p_vtlp=0.0, alpha=(0.86, 1.16), p_eq=0.0
     return feats
 
 
-def tempo_augment(feats, att, rng, p=0.0, rate=(1.0, 1.45)):
+def tempo_augment(feats, att, rng, p=0.0, rate=(1.0, 1.45), vary=0.0):
     """Pitch-preserving tempo change on the log-mel frame axis (linear interpolation, 10 ms frames).
     Real ATC speech runs ~4.8 words/s of active speech vs ~3.9 for our TTS (run6 autopsy: speaking rate is
     the strongest synthetic-vs-real cue); waveform speed perturbation also shifts pitch/formants, this does not.
-    Shortened utterances get zero (= masked) padding and a shorter attention mask."""
+    Shortened utterances get zero (= masked) padding and a shorter attention mask.
+    vary > 0: the local rate drifts inside the utterance, exp(vary * smooth noise) around the mean (0.5-2 s
+    cycles): real speakers rush digit runs and slow down on callsigns, a TTS reads at one constant pace."""
     if p <= 0:
         return feats, att
     B, T, F = feats.shape
@@ -282,7 +284,14 @@ def tempo_augment(feats, att, rng, p=0.0, rate=(1.0, 1.45)):
         m = max(8, int(round(n / r)))
         if m >= n:
             continue
-        src = torch.linspace(0, n - 1, m, device=feats.device)
+        if vary > 0:
+            t = torch.arange(m, device=feats.device, dtype=torch.float32)
+            noise = sum(torch.cos(2 * math.pi * t / rng.uniform(50, 200) + rng.uniform(0, 2 * math.pi)) for _ in range(3))
+            loc = torch.exp(vary * noise / math.sqrt(1.5))
+            src = torch.cumsum(loc, 0) - loc[0]
+            src = src / src[-1].clamp(min=1e-6) * (n - 1)
+        else:
+            src = torch.linspace(0, n - 1, m, device=feats.device)
         i0 = src.floor().long()
         i1 = torch.clamp(i0 + 1, max=n - 1)
         w = (src - i0).unsqueeze(1).to(feats.dtype)
@@ -329,7 +338,7 @@ def _sp_file(model_id):
 
 
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
-              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), spec_fw=20,
+              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0, p_tempo=0.0, tempo=(1.0, 1.45), tempo_vary=0.0, spec_fw=20,
               fastemit=0.0):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
@@ -338,7 +347,7 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     feats = inp['input_features'].to(device)
     att = inp['attention_mask'].to(device)
     if specaug:
-        feats, att = tempo_augment(feats, att, rng, p_tempo, tempo)
+        feats, att = tempo_augment(feats, att, rng, p_tempo, tempo, tempo_vary)
         if p_vtlp > 0 or p_eq > 0:
             feats = voice_augment(feats, rng, att, p_vtlp=p_vtlp, p_eq=p_eq)
         feats = spec_augment(feats, rng, att, f_w=spec_fw)
@@ -463,6 +472,7 @@ def main(argv=None):
     ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
     ap.add_argument('--p-tempo', type=float, default=0.0, help='pitch-preserving speed-up prob (log-mel frame axis)')
     ap.add_argument('--tempo-max', type=float, default=1.45)
+    ap.add_argument('--tempo-vary', type=float, default=0.0, help='log-std of the within-utterance rate drift (0 = constant)')
     ap.add_argument('--p-eq', type=float, default=0.0, help='random smooth spectral EQ prob, log-mel domain')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
@@ -608,7 +618,7 @@ def main(argv=None):
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
             loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
-                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max),
+                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq, p_tempo=a.p_tempo, tempo=(1.0, a.tempo_max), tempo_vary=a.tempo_vary,
                                     spec_fw=a.spec_fw, fastemit=a.fastemit)
             dropped += n_bad
         except torch.OutOfMemoryError:
