@@ -91,7 +91,10 @@ def rows(path):
     with path.open(encoding='utf-8') as f:
         for line in f:
             if line.strip():
-                yield json.loads(line)
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:      # torn line from an interrupted writer / sync: skip it
+                    continue
 
 
 def sources(pattern, seed):
