@@ -113,10 +113,10 @@ Latency = (lookahead + 1) × 80 ms; one checkpoint serves every latency. ATCO2 =
 - `asr/eval_asr.py`: same ATC normaliser (`asr/atc_norm.py`) on references and hypotheses, aviation metrics from `tsa/atc_metrics.py`. `wer_pct` uses the official references untouched. `wer_fix_pct` additionally corrects 33 unambiguous typos (e.g. `squak`, `singapoore`) on **both** sides; the typos were mined from the UWB-ATCC *train* references only.
 - Checkpoints are selected on a fixed subset of the UWB-ATCC **train** split, never on a test split. `asr/error_analysis.py` gives per-word deletions, insertions and substitutions plus WER by clip duration on that dev set.
 
-### Reproduce (Colab A100 or any ≥ 24 GB GPU)
+### Reproduce (Colab A100 or any ≥ 24 GB GPU; Colab job helpers in [`asr/colab/`](asr/colab/README.md))
 
 ```bash
-bash asr/colab_setup.sh                                   # deps, Piper voices, OmniVoice, eval parquets
+bash asr/colab/setup.sh                                   # deps, Piper voices, OmniVoice, eval parquets
 python scripts/build_omni_prompts.py --per-lang 80 --out /content/omni_prompts
 TSA_SCEN_BOOST=LKAA:2 python asr/omni_synth.py --out /content/synth/omni --num 12000 --prompts /content/omni_prompts --fr-keep 0
 python asr/make_synth.py --out /content/synth/piper --num 20000 --renders 2 --keep-clean --fr-keep 0.05
@@ -186,10 +186,7 @@ tetu-synth-atc/
 │   ├── atc_norm.py           # ATC text normaliser, TSA label conventions, typo table
 │   ├── error_analysis.py     # Dev-set deletions/insertions/substitutions & WER by duration
 │   ├── weight_autopsy.py     # Fine-tuned vs base weight-space diagnostics
-│   ├── qc_tts.py             # Offline TTS round-trip QC
-│   ├── colab_setup.sh        # One-shot Colab VM setup
-│   ├── colab_job.py          # Detached job launcher / log tail for the colab CLI
-│   └── hub_sync.py           # Corpus push/pull through a private HF dataset
+│   └── colab/                # Colab VM helpers: setup.sh, job.py (detached / chained / stoppable jobs)
 ├── data/                     # Lightweight metadata (bundled inside wheel as tsa/_data/)
 │   ├── model_list.txt        # 56 Piper ONNX catalog entries (get_models.py fetches the 21 active EN models by default)
 │   ├── speakers.json         # Screened speaker catalog (412 EN + 65 passing FR / 129 total)
@@ -220,7 +217,7 @@ tetu-synth-atc/
 | Nemotron streaming ASR | `nvidia/nemotron-3.5-asr-streaming-0.6b` | Base model for `asr/train_nemotron.py` | Hugging Face (transformers ≥ 5.13) |
 | OmniVoice | `k2-fsa/OmniVoice` (Apache-2.0) | Zero-shot TTS in `asr/omni_synth.py` | `pip install omnivoice` |
 | VoxPopuli multi-language (CC0) | `facebook/voxpopuli` parquet shards | Cloning prompts (`scripts/build_omni_prompts.py`) | Downloaded on demand |
-| Real evaluation sets | `Jzuluaga/atco2_corpus_1h`, `Jzuluaga/uwb_atcc`, `Jzuluaga/atcosim_corpus` | `asr/eval_asr.py` (evaluation only) | Downloaded by `asr/colab_setup.sh` |
+| Real evaluation sets | `Jzuluaga/atco2_corpus_1h`, `Jzuluaga/uwb_atcc`, `Jzuluaga/atcosim_corpus` | `asr/eval_asr.py` (evaluation only) | Downloaded by `asr/colab/setup.sh` |
 | Held-out eval clips | `./evaldata/atco2.parquet`, `./evaldata/uwb_test.parquet` | `ltas_check.py`, `difficulty.py` (**measurement only**) | User-supplied (strictly excluded from training/cloning) |
 
 ---
