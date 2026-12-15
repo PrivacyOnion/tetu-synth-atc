@@ -96,7 +96,8 @@ def rows(path):
 
 def sources(pattern, seed):
     seen = set()
-    for path in sorted(map(Path, glob.glob(pattern, recursive=True))):
+    paths = {Path(p) for pat in pattern.split(',') for p in glob.glob(pat.strip(), recursive=True)}   # comma-separated globs
+    for path in sorted(paths):
         for src in rows(path):
             # make_synth writes several radio renders per Piper uid, with clean=null
             # unless --keep-clean was set. Other clean manifests may omit the field.
