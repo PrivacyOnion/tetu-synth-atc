@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Languages](https://img.shields.io/badge/Languages-EN%20%2F%20FR-0ea5e9)
-![Version](https://img.shields.io/badge/Version-v1.6.0-16a34a)
+![Version](https://img.shields.io/badge/Version-v1.8.0-16a34a)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 **Tetu Synth ATC (TSA)** is a bilingual (**English / French**) synthetic Air Traffic Control (ATC) radio speech generator built for training and evaluating speech recognition (ASR) models such as `wav2vec2`.
@@ -132,6 +132,59 @@ To prove real downstream ASR impact beyond acoustic proxies, we fine-tuned `Jzul
 
 ---
 
+## Streaming ASR Trained on 100% Synthetic Speech (`asr-nemotron` branch, work in progress)
+
+**Goal:** a near-real-time ATC recognizer that works on *real* radio while seeing **no real speech at all during training**. Every training waveform is produced by TSA (text grammar → TTS → `radio4` VHF channel). Real corpora are used for evaluation only. The target is WER ≤ 7 % on ATCO2 / UWB-ATCC; we are not there yet.
+
+### Results so far (real held-out audio, word error rate, lower is better)
+
+| Model | ATCO2 80 ms | ATCO2 560 ms | UWB 80 ms | UWB 560 ms | ATCOSIM 560 ms¹ |
+|---|---:|---:|---:|---:|---:|
+| `nvidia/nemotron-3.5-asr-streaming-0.6b`, zero-shot | 78.2 % | 74.2 % | 86.0 % | 81.7 % | 42.4 % |
+| run2: Piper TTS only, 600 steps | 39.5 % | 36.1 % | 53.4 % | 49.4 % | – |
+| run3: + OmniVoice voices | 37.0 % | 33.6 % | 52.5 % | 47.3 % | – |
+| run4: TSA v1.8 + fixed recipe (see below) | 32.4 % | 28.8 % | 45.8 % | 40.9 % | 14.6 % |
+| **run5**: run4 continued on more cloned voices | **30.4 %** | **26.6 %** | **43.5 %** | **38.6 %** | **13.1 %** |
+
+Latency = (lookahead + 1) × 80 ms; one checkpoint serves every latency. ATCO2 = public 1 h test set (`Jzuluaga/atco2_corpus_1h`, 871 clips); UWB = `Jzuluaga/uwb_atcc` test split (2,822 clips). Callsign F1 for run5: ATCO2 52.4, UWB 50.4, ATCOSIM 86.5.
+¹ ATCOSIM test (`Jzuluaga/atcosim_corpus`) is a generalisation check: different speakers and recording conditions, never used for training or checkpoint selection. The base → run5 gain there (42.4 → 13.1 %) shows the improvement is not specific to UWB/ATCO2.
+
+### Recipe
+
+- **Base model:** `nvidia/nemotron-3.5-asr-streaming-0.6b` (cache-aware FastConformer + RNN-T, 600 M params), fine-tuned in plain PyTorch + 🤗 Transformers (no NeMo), with a pure-PyTorch RNN-T loss (`asr/rnnt_loss.py`, checked against torchaudio to 1e-6) and a time-sliced, checkpointed joint so memory does not scale with the 13 k vocabulary.
+- **Voices:** Piper/VITS (rule-based L2 accents) + [OmniVoice](https://github.com/k2-fsa/OmniVoice) zero-shot TTS (`asr/omni_synth.py`): voice design (gender/age/pitch/English accent) and cross-lingual cloning from ~800 VoxPopuli CC0 speakers in 11 languages (cs, sk, pl, hu, ro, de, nl, fr, it, es, accented en), which carries the speaker's L1 accent into English. Each OmniVoice utterance is checked by an ASR round trip (`qc_wer`, ~75 % kept).
+- **Text:** TSA v1.8 adds an en-route sector (Praha ACC, `LKAA`) with real fixes, neighbouring-sector hand-offs, a central-European/cargo/charter airline mix and en-route phraseology ("reach … by", requested level, own navigation, ride reports, courtesy talk). Scenario weights can be changed with `TSA_SCEN_BOOST`.
+- **Training (`asr/train_nemotron.py`):** multi-latency (lookahead sampled from {0, 3, 6, 13}), long-form concatenation up to 20 s, speed perturbation, SpecAugment, on-the-fly `radio4`, push-to-talk onset/offset clipping, random input level (−42…−12 dBFS), English only.
+- **Optimiser (from a weight-space autopsy of run3, `asr/weight_autopsy.py`):** Muon (×3 lr) on the encoder matrices; AdamW for everything else with scale-aware groups: norms and biases ×0.2 with no weight decay; front-end and projectors ×0.2; the LSTM predictor at 5e-6 so it does not memorise the synthetic grammar; the joint head frozen. Also needed: HF's decoder embedding has no `padding_idx`, so the blank/SOS row is pinned to zero by hand, and HF's `layerdrop=0.1` must be disabled.
+
+### Evaluation protocol
+
+- `asr/eval_asr.py`: same ATC normaliser (`asr/atc_norm.py`) on references and hypotheses, aviation metrics from `tsa/atc_metrics.py`. `wer_pct` uses the official references untouched. `wer_fix_pct` additionally corrects 33 unambiguous typos (e.g. `squak`, `singapoore`) on **both** sides; the typos were mined from the UWB-ATCC *train* references only.
+- Checkpoints are selected on a fixed subset of the UWB-ATCC **train** split, never on a test split. `asr/error_analysis.py` gives per-word deletions, insertions and substitutions plus WER by clip duration on that dev set.
+
+### Reproduce (Colab A100 or any ≥ 24 GB GPU)
+
+```bash
+bash asr/colab_setup.sh                                   # deps, Piper voices, OmniVoice, eval parquets
+python scripts/build_omni_prompts.py --per-lang 80 --out /content/omni_prompts
+TSA_SCEN_BOOST=LKAA:2 python asr/omni_synth.py --out /content/synth/omni --num 12000 --prompts /content/omni_prompts --fr-keep 0
+python asr/make_synth.py --out /content/synth/piper --num 20000 --renders 2 --keep-clean --fr-keep 0.05
+TSA_EN_ONLY=1 python asr/train_nemotron.py \
+  --train '/content/synth/piper/manifest.w*.jsonl:1.0,/content/synth/omni/manifest.jsonl:2.5' \
+  --out /content/runs/r1 --steps 1200 --warmup 100 --lr 5e-5 --p-clip 0.25 --p-concat 0.15 --eval-every 200
+TSA_EVAL_DIR=/content/evaldata python asr/eval_asr.py --model /content/runs/r1/best --corpora atco2,uwb,atcosim --lookahead 6,0
+```
+
+### Data policy for this branch
+
+- No real speech is used for training. Real audio (ATCO2, UWB-ATCC, ATCOSIM) is used for evaluation only.
+- The UWB-ATCC **train** split is used for two things, and its audio is never trained on:
+  - checkpoint selection (dev);
+  - lexicon coverage analysis: which fixes, airline telephony and phrasings TSA was missing.
+- Test splits are never used for any decision.
+
+---
+
 ## Repository Structure
 
 ```text
@@ -167,18 +220,33 @@ tetu-synth-atc/
 │   ├── select_refs.py        # VoxPopuli FR radio-likeness prompt selector (--merge-csv)
 │   ├── screen_speakers.py    # Screen Piper speakers (WER / DNSMOS / spp)
 │   ├── get_models.py         # Download Piper ONNX models from catalog
+│   ├── build_omni_prompts.py # VoxPopuli (CC0) multi-language voice prompts for OmniVoice cloning
 │   ├── audit_text_fr.py      # Strict domain invariant audit on FR texts
 │   ├── audit_text_en.py      # Strict domain invariant audit on EN texts
 │   ├── run_audit.py          # Prosody/rhythm batch audit
 │   ├── eval_accents.py       # Accent intelligibility evaluation
 │   └── ci_workflow.yml       # Ready-to-enable GitHub Actions CI workflow
+├── asr/                      # Streaming ASR from synthetic speech (asr-nemotron branch)
+│   ├── train_nemotron.py     # Nemotron RNN-T fine-tuning (Muon + scale-aware AdamW, multi-latency, on-the-fly radio4)
+│   ├── rnnt_loss.py          # Pure-PyTorch RNN-T loss + checkpointed time-sliced joint
+│   ├── omni_synth.py         # OmniVoice engine: voice design + L1-accent cloning, inline ASR QC
+│   ├── make_synth.py         # Parallel Piper generator (TTS once, K radio renders)
+│   ├── eval_asr.py           # Real-audio evaluation (ATCO2 / UWB-ATCC / ATCOSIM, all latencies)
+│   ├── atc_norm.py           # ATC text normaliser, TSA label conventions, typo table
+│   ├── error_analysis.py     # Dev-set deletions/insertions/substitutions & WER by duration
+│   ├── weight_autopsy.py     # Fine-tuned vs base weight-space diagnostics
+│   ├── qc_tts.py             # Offline TTS round-trip QC
+│   ├── colab_setup.sh        # One-shot Colab VM setup
+│   ├── colab_job.py          # Detached job launcher / log tail for the colab CLI
+│   └── hub_sync.py           # Corpus push/pull through a private HF dataset
 ├── data/                     # Lightweight metadata (bundled inside wheel as tsa/_data/)
 │   ├── model_list.txt        # 56 Piper ONNX catalog entries (get_models.py fetches the 21 active EN models by default)
 │   ├── speakers.json         # Screened speaker catalog (412 EN + 65 passing FR / 129 total)
 │   └── vox_refs2.csv         # Screened VoxPopuli FR prompts (100% / 15 shards: 320 -> 222 clean pool, 72F / 150M)
 ├── tests/
 │   ├── test_smoke.py         # Fast offline smoke tests (4 tests: syntax, paths, grammar, radio4)
-│   └── test_unit.py          # Comprehensive offline unit tests (36 unit tests; 40 total with smoke)
+│   ├── test_unit.py          # Comprehensive offline unit tests (incl. en-route phraseology)
+│   └── test_omni_prompts.py  # Offline test of the VoxPopuli prompt builder  (42 tests collected in total)
 ├── AGENT.md                  # Engineering conventions & known limits
 ├── pyproject.toml            # Package metadata & optional dependency extras
 ├── requirements.txt          # Python dependencies
@@ -198,6 +266,10 @@ tetu-synth-atc/
 | Quality-gate ASR (FR) | `bofenghuang/asr-wav2vec2-ctc-french` | `tsa/fr_quality.py`, `scripts/run_lot.py` | Hugging Face cache |
 | Chatterbox Multilingual | `chatterbox-tts` (`ResembleAI/chatterbox`) | French TTS (`scripts/cb_batch.py`) | Dedicated venv (`./venv_cb`) |
 | VoxPopuli FR (CC0) | `./dl_vox/fr_test0.parquet` → `./vox_refs2/*.wav` | French voice prompts (`scripts/select_refs.py`) | User-supplied CC0 dataset |
+| Nemotron streaming ASR | `nvidia/nemotron-3.5-asr-streaming-0.6b` | Base model for `asr/train_nemotron.py` | Hugging Face (transformers ≥ 5.13) |
+| OmniVoice | `k2-fsa/OmniVoice` (Apache-2.0) | Zero-shot TTS in `asr/omni_synth.py` | `pip install omnivoice` |
+| VoxPopuli multi-language (CC0) | `facebook/voxpopuli` parquet shards | Cloning prompts (`scripts/build_omni_prompts.py`) | Downloaded on demand |
+| Real evaluation sets | `Jzuluaga/atco2_corpus_1h`, `Jzuluaga/uwb_atcc`, `Jzuluaga/atcosim_corpus` | `asr/eval_asr.py` (evaluation only) | Downloaded by `asr/colab_setup.sh` |
 | Held-out eval clips | `./evaldata/atco2.parquet`, `./evaldata/uwb_test.parquet` | `ltas_check.py`, `difficulty.py` (**measurement only**) | User-supplied (strictly excluded from training/cloning) |
 
 ---
@@ -339,7 +411,11 @@ All paths default relative to the repository root and can be overridden via `TSA
 - [x] **End-to-End Downstream ASR Proof, Aviation Metrics & On-the-Fly Augmentation (`v1.5.0`)**: built `tsa/atc_metrics.py` (WER, CER, Digit WER, Callsign Exact/F1), `tsa/torch_augment.py` (`RadioAugment` + `ATCRadioCollator`), `scripts/eval_asr.py`, and `scripts/train_asr_benchmark.py`; proved on Kaggle Tesla T4 GPU (zero real ATCO2/UWB training data, 75.8 min synthetic TSA × 6 epochs) that TSA `full` cuts held-out real **ATCO2 WER `79.5% → 66.8%`** (`-12.7 pts`, Digit WER `-19.2 pts` / `-31.6%` rel, Very Hard `-26.2 pts`), **UWB WER `80.6% → 68.3%`** (`-12.3 pts`, Digit WER `-20.8 pts` / `-34.8%` rel), and verified live end-to-end `generate_dataset.py` + embedded-audio HF Parquet generation.
 - [x] **Acoustic Realism, Richer Phraseology & GPU-Batched French Tooling (`v1.6.0`)**: upgraded `tsa/radio4.py` & `tsa/torch_augment.py` with lossy MP3/Opus streaming codecs (`voip_stream`), early PTT release cut-offs, weak-carrier `squelch_chatter` dropouts (`handheld_harsh`), real 2-voice AM co-channel crosstalk (`heterodyne` `interferer` + `ATCRadioCollator`), and `noise_only()` VHF noise/squelch negative clips (`--noise-only-ratio` in `generate_dataset.py`); enriched EN/FR phraseology with 8.33 kHz channel spacing, Mach speeds, EN wind gusts, vertical climb rates, light disfluencies, 1–3 word FR short turns, 101-entry `TTS_RESPELL`, accurate FR `code_switch` tagging, and paired `sample_exchange()` ATCO→Pilot turns; added GPU-batched `fr_quality.asr_batch()`, `scripts/gen_fr_bank.py` (with optional cross-lingual L2 French prompts), and `--lang fr` support in `scripts/ltas_check.py`.
 
+- [x] **Corpus fixes from ASR error analysis (`v1.7.0`)**: split airline telephony (`speed bird`, `aero flot`, `sun express`…), `standby`, untranscribed hesitations (`Utt.hes`), local-language pronunciation of `praha` / `ruzyne` / `brno` / `stefanik`, new `LZIB` (Bratislava) and `YSSY` (Sydney) scenarios with home-base airline mixes.
+- [x] **En-route phraseology & streaming ASR pipeline (`v1.8.0`)**: `LKAA` Praha ACC scenario (70 fixes, sector hand-offs, 49 new telephony designators), `Gen._enroute` (level constraints, requested levels, own navigation, ride reports, courtesy talk, contractions), `TSA_SCEN_BOOST`, OmniVoice voice engine, and the `asr/` Nemotron fine-tuning, evaluation and diagnostics toolkit (see *Streaming ASR* above).
+
 ### Remaining Limitations & Future Work
+- **ASR still far from the ≤ 7 % WER target**: short clips (< 2 s) remain at ~50 % WER on dev; homophones such as `to/two`, `for/four` and `by/bye` persist. Planned next steps: more 1–3 word turns, contextual biasing of callsigns and fixes at decoding time, a phraseology LM for shallow fusion, and English-only non-speech/foreign-language rejection.
 - **UWB-only DNSMOS SIG p10 (`2.69` synth vs `1.93` real)**: measured overdrive sweeps confirmed blanket TX clipping harms WER without lowering `SIG p10`; the mixed training pipeline (`40% ATCO2 / 40% UWB / 20% Wild`) compensates via `wild` (`SIG p10 = 1.25`), while isolating UWB-specific worst-10% distortion (e.g., localized RF dropouts) remains optional polish.
 - **Additional French voice corpora**: 100% of VoxPopuli FR (15/15 shards → 225 screened / 320 unique speakers) is now cataloged; scaling beyond 225 FR speakers requires adding a second CC0/permissive French speech corpus (e.g., MLS French / Common Voice FR).
 - **French intelligibility metric**: general-domain French ASR does not know ATC callsigns — continue tracking phoneme error rate (`per()`) rather than raw WER and enforce strict rejection (`PER > 0.15`) during production generation.
@@ -351,6 +427,8 @@ All paths default relative to the repository root and can be overridden via `TSA
 ## Data Policy & Credits
 
 - **Zero evaluation leakage**: held-out ATCO2 and UWB-ATCC recordings are strictly reserved for objective calibration and never used for training or TTS prompt cloning.
+- **ASR branch**: no real speech in training. The UWB-ATCC *train* split serves only for checkpoint selection and lexicon coverage analysis; test splits are evaluation-only.
+- **Voices**: [OmniVoice](https://github.com/k2-fsa/OmniVoice) (Apache-2.0) cloned from [VoxPopuli](https://github.com/facebookresearch/voxpopuli) CC0 speakers; base ASR model [`nvidia/nemotron-3.5-asr-streaming-0.6b`](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) under its own licence.
 - **Built with**: [Piper](https://github.com/rhasspy/piper) / [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (Perth watermarking preserved), [VoxPopuli](https://github.com/facebookresearch/voxpopuli) (CC0), [DNSMOS P.835](https://github.com/microsoft/DNS-Challenge), and calibrated against ATCO2, UWB-ATCC, and ATCOSIM.
 
 ## License
