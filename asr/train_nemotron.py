@@ -38,8 +38,10 @@ import torch
 
 from atc_norm import norm, tsa_relabel
 
-LOOKAHEADS = (0, 1, 3, 6, 13)
-LA_WEIGHTS = (0.25, 0.15, 0.15, 0.3, 0.15)   # emphasise 80 ms and 560 ms deployment points
+LOOKAHEADS = (0, 3, 6, 13)                   # = config.supported_num_lookahead_tokens (1 is not supported at inference)
+LA_WEIGHTS = (0.35, 0.15, 0.35, 0.15)        # emphasise 80 ms and 560 ms deployment points
+EN_ONLY = os.environ.get('TSA_EN_ONLY', '0') == '1'
+GAIN_DB = tuple(float(x) for x in os.environ.get('TSA_GAIN_DB', '-42,-12').split(','))
 SR = 16000
 QC_MAX_WER = float(os.environ.get('QC_MAX_WER', '0.35'))
 
@@ -60,6 +62,8 @@ def read_manifest(spec):
                         continue
                     r['text'] = tsa_relabel(norm(r['text']))
                     if r.get('qc_wer') is not None and r['qc_wer'] > QC_MAX_WER:   # TTS round-trip failed
+                        continue
+                    if EN_ONLY and r.get('target_lang', 'en-US') != 'en-US':
                         continue
                     if r['text'] and 0.4 <= r['duration'] <= 25:
                         rows.append(r)
@@ -115,7 +119,7 @@ class MixDataset(torch.utils.data.IterableDataset):
             import soxr
             f = rng.uniform(0.95, 1.15)
             y = soxr.resample(y, SR * f, SR).astype(np.float32)
-        return y / (np.abs(y).max() + 1e-9) * 0.9, r
+        return set_level(y, rng), r
 
     def __iter__(self):
         from tsa import radio4 as R4
@@ -143,10 +147,23 @@ class MixDataset(torch.utils.data.IterableDataset):
                     gap += rng.standard_normal(len(gap)).astype(np.float32) * 10 ** (rng.uniform(-70, -45) / 20)
                     if (len(y) + len(gap) + len(y2)) / SR > self.max_dur:
                         break
-                    y = np.concatenate([y, gap, y2 * rng.uniform(0.5, 1.0)])
+                    y = np.concatenate([y, gap, y2])
                     texts.append(r2['text'])
             prev = y if len(y) < 12 * SR else None
             yield {'audio': y, 'text': ' '.join(texts), 'lang': lang}
+
+
+def set_level(y, rng):
+    """Random speech level. The Nemotron front-end has NO feature normalisation, so input gain shifts every
+    log-mel additively (0.23 nat per dB); real UWB-ATCC sits ~15 dB below peak-normalised audio. Train on a
+    wide uniform range of active-speech RMS instead of a fixed peak of 0.9."""
+    env = np.convolve(y * y, np.ones(400) / 400, mode='same')
+    act = env[env > 0.05 * env.max()] if env.max() > 0 else env
+    rms = float(np.sqrt(act.mean() + 1e-12))
+    g = 10 ** (rng.uniform(*GAIN_DB) / 20) / (rms + 1e-9)
+    y = y * g
+    pk = np.abs(y).max()
+    return (y / pk * 0.99 if pk > 0.99 else y).astype(np.float32)
 
 
 def ptt_clip(y, rng, p):
@@ -345,7 +362,12 @@ def main(argv=None):
     ap.add_argument('--eval-every', type=int, default=1000)
     ap.add_argument('--log-every', type=int, default=50)
     ap.add_argument('--opt', choices=['adamw', 'muon'], default='muon')
-    ap.add_argument('--muon-lr-mult', type=float, default=1.0)
+    ap.add_argument('--muon-lr-mult', type=float, default=3.0)
+    ap.add_argument('--lr-norm-mult', type=float, default=0.2)
+    ap.add_argument('--lr-proj-mult', type=float, default=0.2)
+    ap.add_argument('--lr-dec', type=float, default=5e-6)
+    ap.add_argument('--train-joint', action='store_true')
+    ap.add_argument('--lr-joint', type=float, default=2e-4)
     ap.add_argument('--dev-at-start', action='store_true')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
@@ -365,6 +387,11 @@ def main(argv=None):
         if isinstance(getattr(m, 'layerdrop', None), float):
             m.layerdrop = 0.0
     model.train()
+    blank_id = model.config.blank_token_id
+    emb = model.decoder.embedding.weight
+    with torch.no_grad():
+        emb[blank_id].zero_()
+    emb.register_hook(lambda g: g.index_fill(0, torch.tensor([blank_id], device=g.device), 0.0))
     if a.freeze_pre:
         for n, p in model.named_parameters():
             if 'subsampling' in n or 'pre_encode' in n:
@@ -374,18 +401,47 @@ def main(argv=None):
     lr_fn = lambda s: min(1.0, (s + 1) / a.warmup) * (
         0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0, s - a.warmup) / max(1, a.steps - a.warmup)))))
     if a.opt == 'muon':
-        # Muon (orthogonalised momentum) on the encoder's hidden 2-D matrices (attention/FFN/projections);
-        # AdamW on everything else (conv front-end, norms, biases, positional terms, LSTM predictor, joint, prompt).
-        # adjust_lr_fn='match_rms_adamw' scales Muon updates to AdamW RMS, so both share one lr schedule.
+        # Scale-aware groups (run3 autopsy): Nemotron's joint.head is ~160x larger than ordinary layers and the
+        # tensors feeding it (L23 norm_out, encoder/prompt projectors) are tiny, so one flat lr over-moves the
+        # bottleneck + LSTM predictor (synthetic-grammar ILM overfit: by->bye) while the acoustic encoder barely moves.
+        #   muon : encoder hidden 2-D matrices, lr * muon_lr_mult
+        #   enc  : other encoder weights (1x1/depthwise convs [C,C,1] that Muon cannot take, pos terms), lr
+        #   norm : every 1-D norm/bias tensor, lr * lr_norm_mult, no weight decay
+        #   proj : subsampling front-end + encoder/prompt projectors, lr * lr_proj_mult
+        #   dec  : RNN-T predictor (LSTM, embedding, decoder projector), lr_dec
+        #   joint: frozen unless --train-joint
         named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
-        is_muon = lambda n, p: (p.ndim == 2 and n.startswith('encoder.') and 'subsampling' not in n
-                                and 'pos' not in n and 'bias' not in n and min(p.shape) >= 64)
-        mu = [p for n, p in named if is_muon(n, p)]
-        ad = [p for n, p in named if not is_muon(n, p)]
-        print(f'muon params {sum(p.numel() for p in mu) / 1e6:.1f}M, adamw params {sum(p.numel() for p in ad) / 1e6:.1f}M', flush=True)
-        opts = [torch.optim.Muon(mu, lr=a.lr * a.muon_lr_mult, weight_decay=a.wd, momentum=0.95, nesterov=True,
+
+        def group(n, p):
+            if n.startswith('joint.'):
+                return 'joint'
+            if n.startswith('decoder.'):
+                return 'dec'
+            if 'subsampling' in n or 'projector' in n:
+                return 'norm' if p.ndim == 1 else 'proj'
+            if p.ndim == 1:
+                return 'norm'
+            if (p.ndim == 2 and n.startswith('encoder.') and 'pos' not in n and min(p.shape) >= 64):
+                return 'muon'
+            return 'enc'
+        G = {}
+        for n, p in named:
+            G.setdefault(group(n, p), []).append(p)
+        if not a.train_joint:
+            for p in G.pop('joint', []):
+                p.requires_grad_(False)
+        for k, v in G.items():
+            print(f'group {k}: {sum(p.numel() for p in v) / 1e6:.2f}M', flush=True)
+        params = [p for v in G.values() for p in v]
+        ag = [dict(params=G.get('enc', []), lr=a.lr, weight_decay=a.wd),
+              dict(params=G.get('norm', []), lr=a.lr * a.lr_norm_mult, weight_decay=0.0),
+              dict(params=G.get('proj', []), lr=a.lr * a.lr_proj_mult, weight_decay=a.wd),
+              dict(params=G.get('dec', []), lr=a.lr_dec, weight_decay=0.0)]
+        if a.train_joint:
+            ag.append(dict(params=G.get('joint', []), lr=a.lr_joint, weight_decay=0.0))
+        opts = [torch.optim.Muon(G['muon'], lr=a.lr * a.muon_lr_mult, weight_decay=a.wd, momentum=0.95, nesterov=True,
                                  adjust_lr_fn='match_rms_adamw'),
-                torch.optim.AdamW(ad, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)]
+                torch.optim.AdamW([g for g in ag if g['params']], lr=a.lr, betas=(0.9, 0.98), fused=True)]
     else:
         opts = [torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.98), fused=True)]
     scheds = [torch.optim.lr_scheduler.LambdaLR(o, lr_fn) for o in opts]
