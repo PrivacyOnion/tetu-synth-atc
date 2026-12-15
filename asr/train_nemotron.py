@@ -337,6 +337,11 @@ def main(argv=None):
     sp = sp_tokenizer(a.model)
     sp_path = _sp_file(a.model)
     model = AutoModelForRNNT.from_pretrained(a.model, dtype=torch.float32).to(device)
+    # HF config ships layerdrop=0.1: whole encoder layers skipped at random wrecks a cache-aware model
+    # (~10 % of batches explode to >2000 nats/token). Disable it everywhere.
+    for m in model.modules():
+        if isinstance(getattr(m, 'layerdrop', None), float):
+            m.layerdrop = 0.0
     model.train()
     if a.freeze_pre:
         for n, p in model.named_parameters():
