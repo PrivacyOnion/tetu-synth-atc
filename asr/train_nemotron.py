@@ -229,6 +229,41 @@ def spec_augment(feats, rng, att=None, n_freq=2, f_w=20, n_time=6, t_frac=0.04):
     return feats
 
 
+_MEL_HZ = {}
+
+
+def _mel_centres(F, fmax=8000.0):
+    if F not in _MEL_HZ:
+        m = np.linspace(0, 2595 * np.log10(1 + fmax / 700), F + 2)[1:-1]
+        _MEL_HZ[F] = 700 * (10 ** (m / 2595) - 1)
+    return _MEL_HZ[F]
+
+
+def voice_augment(feats, rng, att=None, p_vtlp=0.0, alpha=(0.86, 1.16), p_eq=0.0, eq_nat=0.7):
+    """Speaker / microphone diversity in the log-mel domain (the encoder memorises the few TTS voices).
+    VTLP: scale every formant by alpha (linear in Hz, mapped back onto the mel bins) = a new vocal tract.
+    EQ: smooth random spectral tilt / resonance (3 cosine terms, +-eq_nat nats ~ +-3 dB each) = another
+    handset / radio. Applied to valid frames only, before SpecAugment."""
+    B, T, F = feats.shape
+    hz = _mel_centres(F)
+    k = np.arange(F)
+    for b in range(B):
+        n = int(att[b].sum()) if att is not None else T
+        if rng.random() < p_vtlp:
+            a = rng.uniform(*alpha)
+            src = np.interp(np.minimum(hz / a, hz[-1]), hz, k)        # fractional source bin for each target bin
+            i0 = np.floor(src).astype(np.int64)
+            i1 = np.minimum(i0 + 1, F - 1)
+            w = torch.tensor(src - i0, dtype=feats.dtype, device=feats.device)
+            x = feats[b, :n]
+            feats[b, :n] = x[:, i0] * (1 - w) + x[:, i1] * w
+        if rng.random() < p_eq:
+            c = rng.uniform(-eq_nat, eq_nat, 3)
+            curve = sum(c[j] * np.cos(np.pi * (j + 1) * k / (F - 1) + rng.uniform(0, 0.5)) for j in range(3))
+            feats[b, :n] += torch.tensor(curve, dtype=feats.dtype, device=feats.device)
+    return feats
+
+
 _SP = {}
 
 
@@ -265,7 +300,7 @@ def _sp_file(model_id):
 
 
 def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=24, specaug=True,
-              max_tok_loss=15.0, bad_log=None):
+              max_tok_loss=15.0, bad_log=None, p_vtlp=0.0, p_eq=0.0):
     from rnnt_loss import chunked_joint_log_probs, rnnt_loss_from_log_probs
     blank = model.config.blank_token_id
     wavs = [b['audio'] for b in batch]
@@ -273,6 +308,8 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
     feats = inp['input_features'].to(device)
     att = inp['attention_mask'].to(device)
     if specaug:
+        if p_vtlp > 0 or p_eq > 0:
+            feats = voice_augment(feats, rng, att, p_vtlp=p_vtlp, p_eq=p_eq)
         feats = spec_augment(feats, rng, att)
     prompt_ids = inp['prompt_ids'].to(device)
     labels = [sp.encode(b['text']) for b in batch]
@@ -360,6 +397,8 @@ def main(argv=None):
     ap.add_argument('--p-clip', type=float, default=0.0, help='push-to-talk onset/offset clipping prob (clean renders)')
     ap.add_argument('--p-concat', type=float, default=0.25)
     ap.add_argument('--max-dur', type=float, default=20.0)
+    ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
+    ap.add_argument('--p-eq', type=float, default=0.0, help='random smooth spectral EQ prob, log-mel domain')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
     ap.add_argument('--dev-uwb-train', type=int, default=400)
@@ -471,7 +510,8 @@ def main(argv=None):
         batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         try:
-            loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log)
+            loss, n_bad = rnnt_step(model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
+                                    p_vtlp=a.p_vtlp, p_eq=a.p_eq)
             dropped += n_bad
         except torch.OutOfMemoryError:
             for o in opts:
