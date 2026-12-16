@@ -131,7 +131,8 @@ def encode(model, processor, wavs, lookahead, batch_size=16):
         with torch.inference_mode():                     # features cast to the model dtype, exactly as generate() is fed
             enc = model.get_audio_features(input_features=inp['input_features'].to(dev, dt),
                                            attention_mask=inp['attention_mask'].to(dev),
-                                           num_lookahead_tokens=lookahead, prompt_ids=inp['prompt_ids'].to(dev))
+                                           num_lookahead_tokens=lookahead, prompt_ids=inp['prompt_ids'].to(dev),
+                                           output_attention_mask=True)   # valid lengths exactly as generate()
         h = enc.pooler_output.to(next(model.parameters()).dtype)
         am = getattr(enc, 'attention_mask', None)
         if am is not None:
@@ -213,7 +214,10 @@ class Decoder:
         cands.sort(key=rank, reverse=True)
         floor = sorted((self._score(k, v) for k, v in nxt.items()), reverse=True)
         cutoff = floor[self.beam - 1] if len(floor) >= self.beam else -1e18
-        return [c for c in cands[:self.beam] if rank(c) > cutoff]
+        # >=: a tie with the blank path emits, like argmax in HF generate (the blank id is the last index).
+        # The joint runs in bf16, so exact ties at the emit/blank boundary are frequent; '>' turned them into
+        # deletions (33 extra empty outputs on 800 dev clips).
+        return [c for c in cands[:self.beam] if rank(c) >= cutoff]
 
     def _predict(self, cands):
         """Return one (prefix, hypothesis) pair per surviving emission, in row order."""
