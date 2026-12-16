@@ -12,6 +12,7 @@ The transcripts are only used to synthesize the twins, never as ASR labels: twin
 usage:
   python asr/human_twins.py pool  --out synth/human --num 6000
   python asr/human_twins.py twins --pool synth/human --out synth/twins
+  python asr/human_twins.py pool  --out synth/refs --langs cs,sk,pl,de --per-lang 600 --num 2400   # kNN-VC targets
 """
 import argparse
 import hashlib
@@ -65,16 +66,17 @@ def pool(a):
     man = out / 'manifest.jsonl'
     rows = read_rows(man)
     done = {r['uid'] for r in rows}
-    per_spk = {}
+    per_spk, per_lang = {}, {}
     for r in rows:
         per_spk[r['speaker']] = per_spk.get(r['speaker'], 0) + 1
+        per_lang[r['lang']] = per_lang.get(r['lang'], 0) + 1
     n = len(rows)
     print(f'resume: {n} clips', flush=True)
     with open(man, 'a', encoding='utf-8') as fo:
         for lang in a.langs.split(','):
             splits = ['test'] if lang == 'en_accented' else a.splits.split(',')
             for url in shard_urls(lang, splits, a.max_shards):
-                if n >= a.num:
+                if n >= a.num or (a.per_lang and per_lang.get(lang, 0) >= a.per_lang):
                     break
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / 'shard.parquet'
@@ -88,7 +90,7 @@ def pool(a):
                         have = [c for c in cols if c in pf.schema_arrow.names]
                         for batch in pf.iter_batches(batch_size=32, columns=have):
                             for item in batch.to_pylist():
-                                if n >= a.num:
+                                if n >= a.num or (a.per_lang and per_lang.get(lang, 0) >= a.per_lang):
                                     break
                                 spk = str(item.get('speaker_id') or '').strip()
                                 text = (item.get('normalized_text') or '').strip()
@@ -107,12 +109,14 @@ def pool(a):
                                 y = np.asarray(y, np.float32)
                                 fn = (out / 'audio' / f'{uid}.flac').as_posix()
                                 sf.write(fn, y, SR, subtype='PCM_16')
+                                dur = round(len(y) / SR, 3)
                                 fo.write(json.dumps({'uid': uid, 'audio_filepath': fn, 'clean': fn, 'always_fly': True,
-                                                     'duration': round(len(y) / SR, 3), 'vp_text': text, 'lang': lang,
+                                                     'duration': dur, 'wav': fn, 'dur': dur, 'vp_text': text, 'lang': lang,
                                                      'speaker': spk, 'gender': item.get('gender'), 'snr': round(snr, 1),
                                                      'human': True}) + '\n')
                                 done.add(uid)
                                 per_spk[spk] = per_spk.get(spk, 0) + 1
+                                per_lang[lang] = per_lang.get(lang, 0) + 1
                                 n += 1
                 fo.flush()
                 print(f'{lang}: {n}/{a.num} clips, {len(per_spk)} speakers', flush=True)
@@ -201,6 +205,8 @@ def main(argv=None):
     p.add_argument('--splits', default='train')
     p.add_argument('--max-shards', type=int, default=6)
     p.add_argument('--per-speaker', type=int, default=12, help='cap per speaker (more speakers, less of each)')
+    p.add_argument('--per-lang', type=int, default=0, help='cap per language (0 = none); rows also serve as kNN-VC\n'
+                   'reference sets (knnvc_convert.py --prompts reads wav/lang/speaker/dur)')
     t = sub.add_parser('twins', help='Kokoro twin of every pool clip (same transcript)')
     t.add_argument('--pool', required=True)
     t.add_argument('--out', required=True)
