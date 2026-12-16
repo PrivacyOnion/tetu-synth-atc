@@ -50,6 +50,7 @@
 - **Lookaheads**: train only on the supported set {0, 3, 6, 13}; latency = (lookahead + 1) × 80 ms.
 - **Data**: English only (`TSA_EN_ONLY=1`); drop rows with `qc_wer > QC_MAX_WER` (`QC_MAX_WER_ACCENT`, default 0.6, for L1-accented rows); `tsa_relabel` strips Czech courtesy words and maps warszawa/munchen to warsaw/munich, as UWB-ATCC transcripts do; push-to-talk onset clipping (`--p-clip`), random input level (`TSA_GAIN_DB`).
 - **RNN-T decoding**: allow up to 10 symbols per 80 ms frame (HF default). The streaming encoder emits bursts at chunk ends; with 2 symbols, ATCO2 greedy WER went from 25.5 % to 39 %.
+- **`lm_decode` beam=1 is not greedy**: the frame-synchronous search compares complete paths at each frame exit, so the no-emission path often beats a 2-3 token burst (each token costs probability) and short clips come out empty (48 vs 15 empty on 800 dev clips for HF greedy). That deletion bias is why the length bonus matters (beam 4: 23.8 % → 21.9 % dev WER with bonus 0.5). Compare decoders at their tuned settings, not at beam=1.
 - **Many generators on one 40 GB GPU**: Kokoro with inline QC takes ~17 GB, training ~23 GB; CosyVoice processes OOM next to training. In job scripts, never wait with `pgrep -f <pattern>` written in the same command line: it matches itself.
 - The Nemotron front-end has no feature normalisation, but measured WER is insensitive to input level on real UWB (raw vs peak-normalised: 35.5 % vs 35.6 %).
 
