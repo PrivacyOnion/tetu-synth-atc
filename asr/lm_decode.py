@@ -151,15 +151,16 @@ def oom_split(fn, items, retries=3, wait=20.0):
     try:
         return fn(items)
     except torch.OutOfMemoryError:
-        torch.cuda.empty_cache()
-        if len(items) > 1:
-            h = len(items) // 2
-            return oom_split(fn, items[:h], retries, wait) + oom_split(fn, items[h:], retries, wait)
-        if retries <= 0:
+        if len(items) <= 1 and retries <= 0:
             raise
-        print(f'OOM on a single item, retrying in {wait:.0f} s', flush=True)
-        time.sleep(wait)
-        return oom_split(fn, items, retries - 1, wait)
+    # Out of the except block: its traceback would keep the failed attempt's activations alive.
+    torch.cuda.empty_cache()
+    if len(items) > 1:
+        h = len(items) // 2
+        return oom_split(fn, items[:h], retries, wait) + oom_split(fn, items[h:], retries, wait)
+    print(f'OOM on a single item, retrying in {wait:.0f} s', flush=True)
+    time.sleep(wait)
+    return oom_split(fn, items, retries - 1, wait)
 
 
 def encode(model, processor, wavs, lookahead, batch_size=16):
@@ -364,7 +365,7 @@ class BatchDecoder(Decoder):
 def run_decode(model, sp, encs, batch=16, **kw):
     if batch <= 1:
         dec = Decoder(model, **kw)
-        return [sp.decode(dec.decode(h)) for h in encs]
+        return [sp.decode(t) for h in encs for t in oom_split(lambda hs: [dec.decode(x) for x in hs], [h])]
 
     dec = BatchDecoder(model, **kw)
     results = []
@@ -414,6 +415,7 @@ def dev(a):
             res.append(r)
             for it, h in zip(items, hyps):
                 rows.setdefault(it['id'], {'id': it['id'], 'ref': it['ref']})[f'hyp{la}'] = h
+        del encs
     if a.out:
         with open(a.out, 'w') as f:
             json.dump(res, f, indent=1)
@@ -435,6 +437,7 @@ def test(a):
                               beam=a.beam, max_sym=a.max_sym, blank_bias=a.blank_bias, ilm_weight=a.ilm_weight)
             s, _ = E.score(items, hyps)
             out[f'{corpus}_la{la}'] = s
+            del encs
             print(f'[{corpus} lookahead={la}] ' + json.dumps({k: s[k] for k in ('n', 'wer_pct') if k in s}), flush=True)
     if a.out:
         with open(a.out, 'w') as f:

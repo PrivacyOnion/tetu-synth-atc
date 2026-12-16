@@ -112,6 +112,8 @@ def parse_args(argv=None):
     ap.add_argument('--dry-run', action='store_true', help='no model: synthetic buzz, for pipeline tests')
     a = ap.parse_args(argv)
     a.mode_w = {k: float(v) for k, v in (x.split(':') for x in a.modes.split(','))}
+    if a.dry_run:          # never let fake audio count as finished work in a real manifest
+        a.prefix = f'dry{a.prefix}'
     if set(a.mode_w) - set(MODE_W):
         ap.error(f'--modes keys must be in {sorted(MODE_W)}')
     return a
@@ -212,7 +214,10 @@ def main(argv=None):
                     raise RuntimeError('20 consecutive VoxCPM2 failures') from exc
                 continue
             y = postprocess_audio(raw, sr_in, 16000, resample_fn=soxr.resample)
-            if y is None:
+            if y is None:                         # empty, too short/long or not finite: counts as a failure
+                fails += 1
+                if fails >= 50:
+                    raise RuntimeError('50 consecutive unusable VoxCPM2 outputs')
                 continue
             fails = 0
             pend.append(dict(uid=uid, y=y, text=text, tts=tts, role=meta['role'], scenario=meta.get('scenario'), mode=mode,

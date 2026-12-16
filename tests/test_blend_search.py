@@ -47,3 +47,14 @@ def test_blend_state_shape_mismatch_keeps_ft():
     ref = {'encoder.layers.0.w': torch.zeros(3)}
     out = B.blend_state(ft, ref, dict(sub=1, low=0.5, mid=1, high=1, rest=1))
     assert out['encoder.layers.0.w'] is ft['encoder.layers.0.w']
+
+
+def test_check_keys_rejects_prefix_mismatch_and_unknown():
+    ft = {f'encoder.layers.{i}.w': torch.ones(2) for i in range(24)}
+    ref_ok = {k: torch.zeros(2) for k in ft}
+    per = B.check_keys(ft, ref_ok, set(ft))
+    assert per['low'] == 8 and per['mid'] == 8 and per['high'] == 8
+    with pytest.raises(RuntimeError, match='matches only'):
+        B.check_keys(ft, {'model.' + k: v for k, v in ref_ok.items()}, set(ft))
+    with pytest.raises(RuntimeError, match='unknown'):
+        B.check_keys(ft, ref_ok, set(list(ft)[:-1]))

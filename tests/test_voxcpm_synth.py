@@ -44,6 +44,7 @@ def test_dry_run_pipeline(tmp_path):
     out = tmp_path / 'out'
     V.main(['--out', str(out), '--num', '6', '--prompts', str(prompts), '--dry-run', '--qc-batch', '3'])
     rows = [json.loads(l) for l in open(out / 'manifest.1.jsonl')]
+    assert all(r['uid'].startswith('dryvox') for r in rows)
     assert len(rows) == 6 and len(list((out / 'audio').iterdir())) == 6
     for r in rows:
         assert r['engine'] == 'voxcpm' and r['always_fly'] and r['clean'] == r['audio_filepath']

@@ -13,7 +13,7 @@ Zones (share of the fine-tuned checkpoint; 1 - share comes from the reference):
 
 usage:
   python asr/blend_search.py --model runs/r/best --ref nvidia/nemotron-3.5-asr-streaming-0.6b \
-      --grid 'sub=0.5;low=0.3,0.5,0.7;mid=0.85;high=0.85,1.0;rest=0.85' --lm /content/lm/tsa6.pkl \
+      --grid 'sub=1.0;low=0.3,0.5,0.7;mid=0.85;high=0.85,1.0;rest=0.85' --lm /content/lm/tsa6.pkl \
       --dev-seeds 11,12 --save-best runs/r/bsearch
 """
 import argparse
@@ -69,6 +69,24 @@ def blend_state(ft, ref, shares, n_layers=24):
     return out
 
 
+def check_keys(ft, ref, model_keys, n_layers=24):
+    """Refuse a search that cannot work: checkpoint keys unknown to the model, or a reference that shares too
+    few blendable tensors with the checkpoint (e.g. different key prefixes), in which case every profile would
+    score the same weights. Returns {zone: number of blendable tensors}."""
+    unknown = [k for k in ft if k not in model_keys]
+    if unknown:
+        raise RuntimeError(f'{len(unknown)} checkpoint keys unknown to the model, e.g. {unknown[:3]}')
+    per_zone = {z: 0 for z in ZONES}
+    floats = [k for k, v in ft.items() if v.is_floating_point()]
+    for k in floats:
+        r = ref.get(k)
+        if r is not None and r.shape == ft[k].shape:
+            per_zone[zone_of(k, n_layers)] += 1
+    if sum(per_zone.values()) < 0.9 * len(floats):
+        raise RuntimeError(f'reference matches only {sum(per_zone.values())}/{len(floats)} float tensors: {per_zone}')
+    return per_zone
+
+
 def load_safetensors_dir(path):
     from safetensors.torch import load_file
     if not os.path.isdir(path):
@@ -87,7 +105,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--model', required=True, help='fine-tuned checkpoint dir')
     ap.add_argument('--ref', default='nvidia/nemotron-3.5-asr-streaming-0.6b', help='reference dir or HF id')
-    ap.add_argument('--grid', default='sub=0.5;low=0.3,0.5,0.7;mid=0.85;high=0.85,1.0;rest=0.85')
+    ap.add_argument('--grid', default='sub=1.0;low=0.3,0.5,0.7;mid=0.85;high=0.85,1.0;rest=0.85',
+                    help='keep sub=1.0 when the run used --freeze-pre (its front-end equals the base)')
     ap.add_argument('--lm', default='')
     ap.add_argument('--lm-weight', type=float, default=0.15)
     ap.add_argument('--len-bonus', type=float, default=0.8)
@@ -116,11 +135,8 @@ def main(argv=None):
     dev = next(model.parameters()).device
     ft = {k: v.to(dev) for k, v in load_safetensors_dir(a.model).items()}
     ref = {k: v.to(dev) for k, v in load_safetensors_dir(a.ref).items()}
-    names = set(model.state_dict())
-    missing = [k for k in ft if k not in names]
-    if len(missing) > len(ft) // 10:
-        raise RuntimeError(f'checkpoint keys do not match the model ({len(missing)}/{len(ft)} unknown), e.g. {missing[:3]}')
     n_layers = len(model.encoder.layers)
+    print('blendable tensors per zone:', check_keys(ft, ref, set(model.state_dict()), n_layers), flush=True)
     items, seen = [], set()
     for s in (int(x) for x in a.dev_seeds.split(',')):
         for it in TR.load_dev_uwb_train(a.n, seed=s):
@@ -135,7 +151,9 @@ def main(argv=None):
     with open(out, 'a', encoding='utf-8') as log:
         for c in configs:
             t = time.time()
-            model.load_state_dict(blend_state(ft, ref, c, n_layers), strict=False)
+            res = model.load_state_dict(blend_state(ft, ref, c, n_layers), strict=False)
+            if res.unexpected_keys:
+                raise RuntimeError(f'unexpected keys on load: {res.unexpected_keys[:3]}')
             model.eval()
             wer = {}
             for la in las:
@@ -143,6 +161,7 @@ def main(argv=None):
                 hyps = L.run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=a.lm_weight if lm else 0.0,
                                     len_bonus=a.len_bonus, beam=a.beam)
                 wer[la] = E.score(items, hyps)[0]['wer_pct']
+                del encs
             rec = dict(shares=c, wer=wer, mean=round(sum(wer.values()) / len(wer), 3), sec=round(time.time() - t))
             print(json.dumps(rec), flush=True)
             log.write(json.dumps(dict(rec, model=a.model, ref=a.ref, beam=a.beam, lm=a.lm)) + '\n')

@@ -204,7 +204,12 @@ def run_guarded(fn, timeout):
         return np.asarray(fn(), np.float64)
     import select
     r, w = os.pipe()
-    pid = os.fork()
+    try:
+        pid = os.fork()
+    except OSError:                                # no fork under memory/process pressure: skip this clip
+        os.close(r)
+        os.close(w)
+        return None
     if pid == 0:                                   # child: compute, write raw float64 bytes, exit without cleanup
         code = 1
         try:
@@ -814,6 +819,20 @@ def main(argv=None):
                     help='freeze the RNN-T predictor for the last fraction of the steps (run6 autopsy: ILM drift)')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
+    try:
+        sw = [float(x) for x in a.style_w.split(',')]
+    except ValueError:
+        sw = []
+    if len(sw) != 3 or not all(math.isfinite(x) and x >= 0 for x in sw) or sum(sw) <= 0:
+        ap.error('--style-w needs three nonnegative weights for atco2,uwb,wild, e.g. 0.4,0.4,0.2')
+    if a.dev_uwb_train and not [x for x in a.dev_seeds.split(',') if x.strip()]:
+        ap.error('--dev-seeds is empty')
+    if not 0 < a.llrd <= 1:
+        ap.error('--llrd must be in (0, 1]')
+    if a.adv_engine and a.p_art > 0:
+        ap.error('--p-art mixes a background talker from another clip, which breaks --adv-engine labels')
+    if a.llrd != 1.0 and a.opt != 'muon':
+        ap.error('--llrd is implemented for --opt muon only')
     if not math.isfinite(a.adv_engine) or a.adv_engine < 0:
         ap.error('--adv-engine must be finite and nonnegative')
     if a.adv_engine and not 0 <= a.adv_warm <= 1:
@@ -949,8 +968,10 @@ def main(argv=None):
                     style_w=tuple(float(x) for x in a.style_w.split(',')))
     def make_loader():
         # timeout: a worker stuck in C code (as Praat once was) would otherwise stall the run silently at 0 % GPU
+        if a.workers == 0:
+            return torch.utils.data.DataLoader(ds, batch_size=None, num_workers=0)
         return torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
-                                           persistent_workers=True, timeout=a.loader_timeout if a.workers else 0)
+                                           persistent_workers=True, timeout=a.loader_timeout)
     dl = make_loader()
     restarts = 0
     dev = load_dev_pooled(a.dev_uwb_train, a.dev_seeds) if a.dev_uwb_train else None
@@ -1004,18 +1025,19 @@ def main(argv=None):
                     p.grad = None
             dec_frozen = True
             print(f'decoder frozen from step {step}', flush=True)
-        try:
-            batch = next(it)
-        except RuntimeError as e:
-            if 'timed out' not in str(e) or restarts >= 5:
-                raise
-            restarts += 1
-            print(f'data loader stalled > {a.loader_timeout:.0f} s at step {step}: restarting workers ({restarts}/5)',
-                  flush=True)
-            stop_loader(dl)
-            dl = make_loader()
-            it = batches(iter(dl), a.batch_sec)
-            batch = next(it)
+        while True:
+            try:
+                batch = next(it)
+                break
+            except RuntimeError as e:
+                if 'timed out' not in str(e) or restarts >= 5:
+                    raise
+                restarts += 1
+                print(f'data loader stalled > {a.loader_timeout:.0f} s at step {step}: restarting workers ({restarts}/5)',
+                      flush=True)
+                stop_loader(dl)
+                dl = make_loader()
+                it = batches(iter(dl), a.batch_sec)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         scale = adv_lambda(step, a.steps, a.adv_engine, a.adv_warm) if adv_head is not None else 0.0
         try:
@@ -1070,9 +1092,9 @@ def main(argv=None):
             print(f'[dev step {step}] {d}', flush=True)
             rec = {'step': step, 'dev': d}
             if dev_syn:
-                ds = dev_eval(model, processor, dev_syn, lookaheads=(6,))
-                rec['dev_synth'] = ds
-                print(f'[dev-synth step {step}] {ds}', flush=True)
+                d_syn = dev_eval(model, processor, dev_syn, lookaheads=(6,))
+                rec['dev_synth'] = d_syn
+                print(f'[dev-synth step {step}] {d_syn}', flush=True)
             log.write(json.dumps(rec) + '\n')
             if a.save_evals:
                 model.save_pretrained(os.path.join(a.out, f'step{step}'))
