@@ -31,6 +31,8 @@
    - `asr/omni_synth.py`: OmniVoice zero-shot TTS: voice design (gender/age/pitch/accent) and cross-lingual cloning from VoxPopuli prompts in 11 languages (`scripts/build_omni_prompts.py`), ARPAbet overrides for local names, inline ASR round-trip QC (`qc_wer`).
    - `asr/kokoro_synth.py` + `tsa/accent_kokoro.py`: Kokoro-82M with blended voice embeddings; `--p-accent` applies the `voices.ACCENTS_EN` L1 rules to misaki phonemes (L1 from the blended foreign voice, else callsign home / scenario country).
    - `asr/vc_convert.py`: OpenVoice V2 tone-colour conversion of clean synthetic clips onto VoxPopuli speakers (~4.5 clips/s on an A100); multiplies speakers, keeps words, prosody and accent.
+   - `asr/knnvc_convert.py`: kNN-VC (WavLM-Large layer-6 frames matched to a real speaker's frames, prematched HiFi-GAN); `--prompts` takes `prompts.jsonl` dirs or `asr/human_twins.py pool` dirs (multi-clip reference sets). WavLM-Large weights: MIT code, pretraining data includes GigaSpeech; check before commercial use.
+   - `asr/human_twins.py`: real VoxPopuli EN clips + Kokoro twins of the same sentences for `train_nemotron.py --adv-human`.
    - `asr/chatterbox_synth.py`, `asr/cosyvoice_synth.py`: zero-shot / cross-lingual cloning (good accents, but ~5 clips/min per process; CosyVoice2 runs in its own Python 3.11 venv). `asr/parler_synth.py` is parked (unintelligible output in our setup, ~1× real time).
    - `scripts/cb_batch.py`, `tsa/fr_post.py`, `tsa/fr_quality.py`: French Chatterbox voices, trimming/pacing, PER quality gate.
 3. **VHF AM radio channel**
