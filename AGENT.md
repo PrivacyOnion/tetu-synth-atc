@@ -71,6 +71,7 @@
 
 ## Known Limits & Next Steps
 - **ASR gap to target**: the dev set plateaus near 23 % (560 ms) across runs while synthetic dev reaches ~3 %. Pilots carry ~64 % of dev errors (33 % WER vs 12 % for controllers). The synthetic channel is already noisier and wider-band than UWB (estimated SNR median 18 vs 26 dB), so the remaining gap is voice/speaking style, not the channel. Dev WER is ~50 % on clips < 2 s vs ~19 % on clips > 4 s. Homophones (`to/two`, `for/four`, `by/bye`) and some telephony (`aero flot`, `ryan air`, `klm`) remain error-prone; UWB test is ~12 pts harder than the UWB-train dev subset.
+- **Next (prepared, not yet run on GPU)**: rebuild the corpora with more speakers (500 VoxPopuli prompts per language), pilot-heavy Kokoro/OmniVoice sets (`TSA_P_PILOT=0.75`), VoxCPM2 cloning and accented voice design; train from the base with the full augmentation stack (`--p-voice --voice-corr --p-vq --p-art --llrd 0.9 --p-fly 0.8 --dev-seeds 11,12`); then `blend_search.py`, the 6-gram LM, and dev + test.
 - **Next**: more 1–3 word turns; more L1-cloned voices; contextual biasing of callsigns/fixes and a phraseology LM at decoding time; rejection of non-English speech.
 - **UWB worst-case distortion**: synthetic DNSMOS SIG p10 2.69 vs 1.93 real; covered for now by the `wild` style (1.25).
 - **French voice pool**: 222 clean VoxPopuli FR speakers (all 15 shards screened); more needs another permissive French corpus.
