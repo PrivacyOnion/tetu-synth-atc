@@ -126,6 +126,9 @@ def main(argv=None):
     ap.add_argument('--speed-shift', type=float, default=0.15, help='added to the sampled speaking rate')
     ap.add_argument('--qc-model', default='nvidia/nemotron-3.5-asr-streaming-0.6b', help="'' to disable inline ASR QC")
     ap.add_argument('--qc-batch', type=int, default=48)
+    ap.add_argument('--gpu-mem-frac', type=float, default=0.0,
+                    help='cap PyTorch GPU memory to this share (e.g. 0.6 on a 12 GB desktop card: past the cap a\n'
+                         'Windows driver spills into system RAM, which can freeze the PC); 0 = no cap')
     a = ap.parse_args(argv)
     if not 0 <= a.p_accent <= 1:
         ap.error('--p-accent must be between 0 and 1')
@@ -142,6 +145,8 @@ def main(argv=None):
         with open(man_path, encoding='utf-8') as f:
             done = {json.loads(l)['uid'] for l in f if l.strip()}
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+    if dev == 'cuda' and a.gpu_mem_frac > 0:
+        torch.cuda.set_per_process_memory_fraction(a.gpu_mem_frac)
     pipes = {k: KPipeline(lang_code=k, repo_id='hexgrad/Kokoro-82M', device=dev) for k in ('a', 'b')}
     vcache = {}
 
@@ -166,7 +171,7 @@ def main(argv=None):
             return
         qcw = [None] * len(pend)
         if qc is not None:
-            hs = E.transcribe(qc[0], qc[1], [x['y'] for x in pend], 13, 'en-US', 48)
+            hs = E.transcribe(qc[0], qc[1], [x['y'] for x in pend], 13, 'en-US', a.qc_batch)
             for i, h in enumerate(hs):
                 ref = _norm(pend[i]['text']).split()
                 qcw[i] = round(M4.wer_counts(ref, _norm(h).split())[0] / max(1, len(ref)), 3)
