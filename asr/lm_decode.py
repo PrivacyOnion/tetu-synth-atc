@@ -14,6 +14,7 @@ usage:
 import argparse
 import json
 import math
+import time
 import os
 import pickle
 import sys
@@ -143,14 +144,32 @@ def pad_wavs(wavs, start=0.0, end=0.0, level_db=-60.0, seed=0, auto=None):
     return out
 
 
+def oom_split(fn, items, retries=3, wait=20.0):
+    """fn(items) -> list, one result per item. On CUDA out-of-memory (e.g. a training job shares the GPU) the
+    batch is split in halves and retried; a single item is retried after `wait` seconds, `retries` times."""
+    import torch
+    try:
+        return fn(items)
+    except torch.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        if len(items) > 1:
+            h = len(items) // 2
+            return oom_split(fn, items[:h], retries, wait) + oom_split(fn, items[h:], retries, wait)
+        if retries <= 0:
+            raise
+        print(f'OOM on a single item, retrying in {wait:.0f} s', flush=True)
+        time.sleep(wait)
+        return oom_split(fn, items, retries - 1, wait)
+
+
 def encode(model, processor, wavs, lookahead, batch_size=16):
     """Offline chunked-attention encoding (as in training) -> list of (T_i, D) float tensors on the model device."""
     import torch
     dev = next(model.parameters()).device
     out = [None] * len(wavs)
     order = np.argsort([-len(w) for w in wavs])
-    for i in range(0, len(order), batch_size):
-        idx = order[i:i + batch_size]
+
+    def enc_batch(idx):
         inp = processor([np.asarray(wavs[j], np.float32) for j in idx], sampling_rate=16000, language='en-US',
                         return_tensors='pt')
         dt = next(model.parameters()).dtype
@@ -166,8 +185,12 @@ def encode(model, processor, wavs, lookahead, batch_size=16):
         else:
             ratio = inp['attention_mask'].shape[1] / h.shape[1]
             lens = [min(h.shape[1], math.ceil(float(x) / ratio)) for x in inp['attention_mask'].sum(-1)]
-        for k, j in enumerate(idx):
-            out[j] = h[k, :int(lens[k])]
+        return [h[k, :int(lens[k])] for k in range(len(idx))]
+
+    for i in range(0, len(order), batch_size):
+        idx = list(order[i:i + batch_size])
+        for j, e in zip(idx, oom_split(enc_batch, idx)):
+            out[j] = e
     return out
 
 
@@ -347,7 +370,7 @@ def run_decode(model, sp, encs, batch=16, **kw):
     results = []
     it = iter(encs)
     while chunk := list(islice(it, batch)):
-        results.extend(sp.decode(tokens) for tokens in dec.decode_batch(chunk))
+        results.extend(sp.decode(tokens) for tokens in oom_split(dec.decode_batch, chunk))
     return results
 
 

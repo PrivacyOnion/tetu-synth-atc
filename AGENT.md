@@ -57,6 +57,8 @@
 - **Clip edges**: corpus clips start on the first syllable; without left context the first word ('praha') is often dropped, and without audio after the clip the last frames miss their lookahead. Decode with padding (dev 18.9 → 18.3 %, UWB 80 ms 33.4 → 30.7 %).
 - **Where the damage is**: per-layer interpolation with the base (`avg_ckpt.py --rules`) locates the synthetic erosion in encoder layers 0–7: 50 % base there, 100 % fine-tuned in 16–23 is best on dev (17.5 %) and UWB test (−1 pt), slightly worse on ATCOSIM. Select on both dev subsets (`--dev-seed 11` and `12`), not one.
 - **Praat can hang**: `Change gender` once spun forever in C code and froze a DataLoader worker (2.5 h at 0 % GPU, no error). `voice_perturb` now runs it through `run_guarded` (fork + timeout). Any new C-extension augmentation in workers needs the same guard.
+- **Silent stalls and full disks**: the DataLoader has a timeout (`--loader-timeout`, workers restarted up to 5 times), so a hung worker is visible in the log within minutes. With `--save-evals`, pass `--keep-evals 2`: every step checkpoint is 2.4 GB, and the VM disk filled twice.
+- **Decoding next to training**: `lm_decode` halves a batch on CUDA OOM (`oom_split`) instead of crashing; the training job skips its OOM steps on its own.
 - **The VM is not storage**: the Colab VM was reclaimed when compute units ran out and `/content` (all synthetic corpora, checkpoints, n-gram LMs) was lost. Copy every best checkpoint and finished corpus off the VM (local download or a private HF repo) as soon as it exists.
 - The Nemotron front-end has no feature normalisation, but measured WER is insensitive to input level on real UWB (raw vs peak-normalised: 35.5 % vs 35.6 %).
 

@@ -317,6 +317,32 @@ def voice_quality(y, rng, p, mnru=(12.0, 26.0), tremor=(0.004, 0.02), drift_db=(
     return (y / max(peak, 1.0)).astype(np.float32)
 
 
+def prune_evals(out, keep):
+    """Delete all but the `keep` most recent stepN checkpoint dirs in `out` (best/ and last/ are never touched)."""
+    if keep <= 0:
+        return []
+    steps = sorted((int(d[4:]), d) for d in os.listdir(out)
+                   if d.startswith('step') and d[4:].isdigit() and os.path.isdir(os.path.join(out, d)))
+    gone = [d for _, d in steps[:-keep]]
+    for d in gone:
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    return gone
+
+
+def stop_loader(dl):
+    """Shut down a DataLoader's persistent workers; a worker hung in C code is terminated."""
+    itr = getattr(dl, '_iterator', None)
+    if itr is not None:
+        try:
+            itr._shutdown_workers()
+        except Exception:
+            pass
+        for w in getattr(itr, '_workers', []):
+            if w.is_alive():
+                w.kill()
+        dl._iterator = None
+
+
 def ptt_clip(y, rng, p):
     """Push-to-talk clipping: the speaker starts talking before keying the mike (or releases it early),
     so the first/last phoneme is cut while the label keeps the whole word ('praha' heard as 'raha')."""
@@ -706,6 +732,10 @@ def main(argv=None):
     ap.add_argument('--dev-synth', default='', help="held-out synthetic manifest 'path' (never in --train)")
     ap.add_argument('--dev-synth-n', type=int, default=300)
     ap.add_argument('--save-evals', action='store_true', help='keep a checkpoint + dev hypotheses at every evaluation')
+    ap.add_argument('--keep-evals', type=int, default=0,
+                    help='with --save-evals, keep only the N most recent stepN checkpoints (2.4 GB each; 0 = all)')
+    ap.add_argument('--loader-timeout', type=float, default=600.0,
+                    help='seconds without a batch before the data workers are killed and restarted (max 5 times)')
     ap.add_argument('--p-speed', type=float, default=0.5)
     ap.add_argument('--speed-min', type=float, default=0.95)
     ap.add_argument('--speed-max', type=float, default=1.15)
@@ -839,8 +869,12 @@ def main(argv=None):
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
                     p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None,
                     p_voice=a.p_voice, voice_corr=a.voice_corr, p_vq=a.p_vq)
-    dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
-                                     persistent_workers=True)
+    def make_loader():
+        # timeout: a worker stuck in C code (as Praat once was) would otherwise stall the run silently at 0 % GPU
+        return torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
+                                           persistent_workers=True, timeout=a.loader_timeout if a.workers else 0)
+    dl = make_loader()
+    restarts = 0
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
     dev_syn = load_dev_synth(a.dev_synth, a.dev_synth_n) if a.dev_synth else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
@@ -892,7 +926,18 @@ def main(argv=None):
                     p.grad = None
             dec_frozen = True
             print(f'decoder frozen from step {step}', flush=True)
-        batch = next(it)
+        try:
+            batch = next(it)
+        except RuntimeError as e:
+            if 'timed out' not in str(e) or restarts >= 5:
+                raise
+            restarts += 1
+            print(f'data loader stalled > {a.loader_timeout:.0f} s at step {step}: restarting workers ({restarts}/5)',
+                  flush=True)
+            stop_loader(dl)
+            dl = make_loader()
+            it = batches(iter(dl), a.batch_sec)
+            batch = next(it)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
         scale = adv_lambda(step, a.steps, a.adv_engine, a.adv_warm) if adv_head is not None else 0.0
         try:
@@ -953,6 +998,7 @@ def main(argv=None):
             log.write(json.dumps(rec) + '\n')
             if a.save_evals:
                 model.save_pretrained(os.path.join(a.out, f'step{step}'))
+                prune_evals(a.out, a.keep_evals)
             score = float(np.mean(list(d.values())))
             if score < best:
                 best = score
