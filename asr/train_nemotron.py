@@ -94,7 +94,8 @@ class MixDataset(torch.utils.data.IterableDataset):
     """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
-                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False, p_voice=0.0):
+                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False, p_voice=0.0,
+                 voice_corr=0.0, p_vq=0.0):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
@@ -103,6 +104,7 @@ class MixDataset(torch.utils.data.IterableDataset):
         self.p_speed, self.speed = p_speed, speed
         self.label_engines = label_engines
         self.p_voice = p_voice
+        self.voice_corr, self.p_vq = voice_corr, p_vq
 
     def _one(self, rng, chans, source, prev, prev_engine):
         for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
@@ -124,7 +126,8 @@ class MixDataset(torch.utils.data.IterableDataset):
         clean = r.get('clean')
         info = None
         if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
-            y = ptt_clip(voice_perturb(_load(clean), rng, self.p_voice), rng, self.p_clip)
+            y = voice_perturb(_load(clean), rng, self.p_voice, corr=self.voice_corr)
+            y = ptt_clip(voice_quality(y, rng, self.p_vq), rng, self.p_clip)
             st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
             try:
                 y, info = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
@@ -238,7 +241,20 @@ def run_guarded(fn, timeout):
     return np.frombuffer(b''.join(chunks), np.float64)
 
 
-def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0.6, 1.6)):
+def voice_params(rng, corr=0.0, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0.6, 1.6)):
+    """Draw (formant ratio, pitch median Hz, pitch-range factor) for 'Change gender'. With probability `corr` the
+    pitch follows the formant shift as in real speakers (a shorter vocal tract goes with a higher voice:
+    log f0 = log 140 + 2 log fr + N(0, 0.25)); otherwise pitch and formants are independent, which also yields
+    unusual voices. Pitch is kept inside `pitch` either way."""
+    fr = float(np.exp(rng.uniform(np.log(formant[0]), np.log(formant[1]))))
+    if rng.random() < corr:
+        f0 = float(np.clip(np.exp(np.log(140.0) + 2.0 * np.log(fr) + rng.normal(0.0, 0.25)), *pitch))
+    else:
+        f0 = float(np.exp(rng.uniform(np.log(pitch[0]), np.log(pitch[1]))))
+    return fr, f0, float(rng.uniform(*prange))
+
+
+def voice_perturb(y, rng, p, corr=0.0, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0.6, 1.6)):
     """Speaker perturbation of the clean voice (NANSY-style), before the radio channel: Praat 'Change gender'
     (PSOLA, ~120x real time) with a random formant shift (vocal-tract length), a random absolute pitch median
     covering male and female voices, and a random pitch-range factor (flat vs. lively intonation). The TTS
@@ -251,9 +267,7 @@ def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0
     except ImportError:
         return y
     try:
-        fr = float(np.exp(rng.uniform(np.log(formant[0]), np.log(formant[1]))))
-        f0 = float(np.exp(rng.uniform(np.log(pitch[0]), np.log(pitch[1]))))
-        pr = float(rng.uniform(*prange))
+        fr, f0, pr = voice_params(rng, corr, formant, pitch, prange)
 
         def change():
             snd = parselmouth.Sound(np.asarray(y, np.float64), SR)
@@ -265,6 +279,42 @@ def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0
         return (out / max(peak, 1.0)).astype(np.float32)
     except Exception:
         return y
+
+
+def _band_noise(n, rng, lo=300.0, hi=3800.0):
+    """Unit-variance Gaussian noise limited to [lo, hi] Hz (FFT mask)."""
+    spec = np.fft.rfft(rng.standard_normal(n))
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    spec[(f < lo) | (f > hi)] = 0.0
+    x = np.fft.irfft(spec, n)
+    return x / (x.std() + 1e-9)
+
+
+def voice_quality(y, rng, p, mnru=(12.0, 26.0), tremor=(0.004, 0.02), drift_db=(4.0, 10.0)):
+    """Voice-quality perturbations of the clean voice that formant/pitch shifting leaves alone, applied before
+    the radio channel. Neural TTS keeps very clean harmonics and an even loudness that real pilots never have:
+    - MNRU (ITU-T P.810): speech-correlated noise y * (1 + 10^(-Q/20) * n), Q in `mnru` dB, roughens harmonics;
+    - tremor/jitter: a 3-9 Hz time warp that wobbles the pitch by `tremor` (relative), the length is unchanged;
+    - loudness drift: a slow 0.3-1.5 Hz gain swing of `drift_db` peak to peak (head turns, mic distance).
+    Each part is drawn independently (0.45 / 0.4 / 0.5) once the clip is selected with probability p."""
+    if p <= 0 or rng.random() >= p or len(y) < SR // 4:
+        return y
+    y0, y = y, np.asarray(y, np.float64)
+    n = len(y)
+    t = np.arange(n) / SR
+    if rng.random() < 0.4:
+        f, depth, phi = rng.uniform(3.0, 9.0), rng.uniform(*tremor), rng.uniform(0, 2 * np.pi)
+        pos = t * SR + depth * SR / (2 * np.pi * f) * (np.cos(phi) - np.cos(2 * np.pi * f * t + phi))
+        y = np.interp(np.clip(pos, 0, n - 1), np.arange(n), y)
+    if rng.random() < 0.45:
+        y = y * (1.0 + 10 ** (-rng.uniform(*mnru) / 20) * _band_noise(n, rng))
+    if rng.random() < 0.5:
+        a = rng.uniform(*drift_db) / 2
+        y = y * 10 ** (a * np.sin(2 * np.pi * rng.uniform(0.3, 1.5) * t + rng.uniform(0, 2 * np.pi)) / 20)
+    if not np.all(np.isfinite(y)):
+        return y0
+    peak = float(np.max(np.abs(y))) or 1.0
+    return (y / max(peak, 1.0)).astype(np.float32)
 
 
 def ptt_clip(y, rng, p):
@@ -630,6 +680,10 @@ def main(argv=None):
     ap.add_argument('--max-dur', type=float, default=20.0)
     ap.add_argument('--p-voice', type=float, default=0.0,
                     help='prob. of Praat speaker perturbation (formant shift, pitch median, pitch range) on the clean voice')
+    ap.add_argument('--voice-corr', type=float, default=0.0,
+                    help='share of --p-voice draws whose pitch follows the formant shift (natural voices); rest independent')
+    ap.add_argument('--p-vq', type=float, default=0.0,
+                    help='prob. of voice-quality perturbation on the clean voice: MNRU roughness, pitch tremor, loudness drift')
     ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
     ap.add_argument('--p-tempo', type=float, default=0.0, help='pitch-preserving speed-up prob (log-mel frame axis)')
     ap.add_argument('--tempo-max', type=float, default=1.45)
@@ -784,7 +838,7 @@ def main(argv=None):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
                     p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None,
-                    p_voice=a.p_voice)
+                    p_voice=a.p_voice, voice_corr=a.voice_corr, p_vq=a.p_vq)
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
