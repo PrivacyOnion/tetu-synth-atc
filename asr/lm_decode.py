@@ -172,12 +172,16 @@ def encode(model, processor, wavs, lookahead, batch_size=16):
 
 
 class Decoder:
-    def __init__(self, model, lm=None, lm_weight=0.0, len_bonus=0.0, beam=4, max_sym=10, topk=8, blank_bias=0.0):
+    def __init__(self, model, lm=None, lm_weight=0.0, len_bonus=0.0, beam=4, max_sym=10, topk=8, blank_bias=0.0,
+                 ilm_weight=0.0):
         import torch
         self.torch = torch
         self.m, self.lm = model, lm
         self.lw, self.lb, self.beam, self.max_sym, self.topk = lm_weight, len_bonus, beam, max_sym, topk
         self.bb = blank_bias
+        # ILME: the predictor + joint with a zero encoder frame estimate the transducer's internal LM; subtracting
+        # it (weight ilm_weight) stops the external LM from double-counting the grammar prior.
+        self.ilw = ilm_weight
         self.blank = model.config.blank_token_id
         self.lstm = model.decoder.lstm
         L, H = self.lstm.num_layers, self.lstm.hidden_size
@@ -200,10 +204,10 @@ class Decoder:
 
     def _initial(self):
         # tokens tuple -> ASR and LM scores, predictor output and recurrent state
-        return {(): dict(asr=0.0, lm=0.0, g=self.g0, st=self.st0)}
+        return {(): dict(asr=0.0, lm=0.0, ilm=0.0, g=self.g0, st=self.st0)}
 
     def _score(self, k, x):
-        return x['asr'] + self.lw * x['lm'] + self.lb * len(k)
+        return x['asr'] + self.lw * x['lm'] - self.ilw * x['ilm'] + self.lb * len(k)
 
     def _joint_scores(self, predictors, frames, blank_only):
         torch = self.torch
@@ -211,14 +215,20 @@ class Decoder:
         lp = torch.log_softmax(logits.float(), -1)
         blanks = (lp[:, self.blank] + self.bb).tolist()
         if blank_only:
-            return blanks, None, None
+            return blanks, None, None, None
         lp[:, self.blank] = -1e9
         values, tokens = lp.topk(self.topk, dim=-1)
-        return blanks, values.tolist(), tokens.tolist()
+        ilm = None
+        if self.ilw:
+            l0 = self.m.joint(decoder_hidden_states=torch.stack(predictors),
+                              encoder_hidden_states=torch.zeros_like(frames)).float()
+            l0[:, self.blank] = -1e9                   # internal LM over non-blank tokens only
+            ilm = torch.log_softmax(l0, -1).gather(1, tokens).tolist()
+        return blanks, values.tolist(), tokens.tolist(), ilm
 
     def _advance(self, active, nxt, scores, offset=0):
         """Accumulate blank alignments and prune emissions within one utterance."""
-        blanks, values, tokens = scores
+        blanks, values, tokens, ilm = scores
         cands = []
         n_lm = self.lm.n - 1 if self.lm is not None else 0
         for i, (k, x) in enumerate(active.items(), offset):
@@ -229,13 +239,14 @@ class Decoder:
             nxt[k] = dict(x, asr=asr)
             if values is not None:
                 hist = ((BOS,) * n_lm + k)[-n_lm:] if n_lm else ()
-                for v, w in zip(values[i], tokens[i]):
-                    cands.append((x['asr'] + v, x['lm'] + self._lm(hist, w), k, w, x['st']))
+                for j, (v, w) in enumerate(zip(values[i], tokens[i])):
+                    cands.append((x['asr'] + v, x['lm'] + self._lm(hist, w), k, w, x['st'],
+                                  x['ilm'] + (ilm[i][j] if ilm is not None else 0.0)))
         if not cands:
             return []
 
         def rank(c):
-            return c[0] + self.lw * c[1] + self.lb * (len(c[2]) + 1)
+            return c[0] + self.lw * c[1] - self.ilw * c[5] + self.lb * (len(c[2]) + 1)
 
         cands.sort(key=rank, reverse=True)
         floor = sorted((self._score(k, v) for k, v in nxt.items()), reverse=True)
@@ -253,8 +264,8 @@ class Decoder:
         g, (hh, cc) = self._step(toks, st)
         # Within a sub-step every child has a unique parent prefix and top-k token.
         # Alignments that emitted different numbers of tokens meet at the blank in _advance.
-        return [(k + (w,), dict(asr=asr, lm=lm, g=g[j], st=(hh[:, j], cc[:, j])))
-                for j, (asr, lm, k, w, _) in enumerate(cands)]
+        return [(k + (w,), dict(asr=asr, lm=lm, ilm=il, g=g[j], st=(hh[:, j], cc[:, j])))
+                for j, (asr, lm, k, w, _, il) in enumerate(cands)]
 
     def _prune(self, nxt):
         return dict(sorted(nxt.items(), key=lambda kv: -self._score(*kv))[:self.beam])
@@ -362,15 +373,19 @@ def dev(a):
         grid = [(0.0, 0.0, 1, 0.0)] if not a.grid else [(0.0, 0.0, 1, 0.0), (0.0, 0.0, a.beam, 0.0), (0.0, 0.5, a.beam, 0.0),
                                                          (0.0, 0.0, a.beam, -0.5)] + [
             (w, b, a.beam, 0.0) for w in (0.1, 0.2, 0.3, 0.45) for b in (0.5, 1.0, 1.5, 2.0)]
+        grid = [g + (a.ilm_weight,) for g in grid]
         if a.lm_weight or a.len_bonus or a.blank_bias:
-            grid = [(a.lm_weight, a.len_bonus, a.beam, a.blank_bias)]
-        if a.pairs:
-            grid = [(float(p.split(':')[0]), float(p.split(':')[1]), a.beam, a.blank_bias) for p in a.pairs.split(',')]
-        for w, b, k, bb in grid:
+            grid = [(a.lm_weight, a.len_bonus, a.beam, a.blank_bias, a.ilm_weight)]
+        if a.pairs:   # lm_weight:len_bonus[:ilm_weight]
+            grid = []
+            for p in a.pairs.split(','):
+                v = [float(x) for x in p.split(':')]
+                grid.append((v[0], v[1], a.beam, a.blank_bias, v[2] if len(v) > 2 else a.ilm_weight))
+        for w, b, k, bb, il in grid:
             hyps = run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=w, len_bonus=b, beam=k,
-                              max_sym=a.max_sym, blank_bias=bb)
+                              max_sym=a.max_sym, blank_bias=bb, ilm_weight=il)
             s, _ = E.score(items, hyps)
-            r = {'la': la, 'lm_weight': w, 'len_bonus': b, 'beam': k, 'blank_bias': bb, 'wer': s['wer_pct'],
+            r = {'la': la, 'lm_weight': w, 'len_bonus': b, 'beam': k, 'blank_bias': bb, 'ilm_weight': il, 'wer': s['wer_pct'],
                  'callsign_f1': s.get('callsign_f1_pct'), 'empty': sum(not h.strip() for h in hyps)}
             print(json.dumps(r), flush=True)
             res.append(r)
@@ -394,7 +409,7 @@ def test(a):
         for la in [int(x) for x in a.lookahead.split(',')]:
             encs = encode(model, processor, pad_wavs([it['audio'] for it in items], a.pad_start, a.pad_end, a.pad_db, auto=a.pad_auto), la)
             hyps = run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=a.lm_weight, len_bonus=a.len_bonus,
-                              beam=a.beam, max_sym=a.max_sym, blank_bias=a.blank_bias)
+                              beam=a.beam, max_sym=a.max_sym, blank_bias=a.blank_bias, ilm_weight=a.ilm_weight)
             s, _ = E.score(items, hyps)
             out[f'{corpus}_la{la}'] = s
             print(f'[{corpus} lookahead={la}] ' + json.dumps({k: s[k] for k in ('n', 'wer_pct') if k in s}), flush=True)
@@ -423,6 +438,7 @@ def main(argv=None):
     ap.add_argument('--batch', type=int, default=16, help='utterances per search batch (0 or 1 for single decoding)')
     ap.add_argument('--max-sym', type=int, default=10, help='max tokens per 80 ms frame: the streaming encoder emits in bursts at chunk ends, 2 dropped word pieces')
     ap.add_argument('--blank-bias', type=float, default=0.0)
+    ap.add_argument('--ilm-weight', type=float, default=0.0, help='internal LM estimation (zero encoder frame) subtracted')
     ap.add_argument('--pairs', default='', help="dev: comma list of lm_weight:len_bonus decoded on one encoding")
     ap.add_argument('--pad-start', type=float, default=0.0, help='seconds of low-level noise before each clip')
     ap.add_argument('--pad-end', type=float, default=0.0, help='seconds of low-level noise after each clip')

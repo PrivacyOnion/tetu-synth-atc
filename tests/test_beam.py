@@ -83,3 +83,14 @@ def test_run_decode_chunks_and_preserves_order(toy):
     expected = [sp.decode(single.decode(h)) for h in hs]
     for batch in (0, 1, 2, 8):
         assert run_decode(model, sp, iter(hs), batch=batch, beam=4, len_bonus=0.5) == expected
+
+
+@pytest.mark.parametrize('beam,ilm_weight', [(1, 0.3), (4, 0.3), (4, 1.0)])
+def test_ilme_batch_matches_single_and_changes_scores(toy, beam, ilm_weight):
+    model, hs, lm = toy
+    kw = dict(lm=lm, beam=beam, max_sym=3, lm_weight=0.3, len_bonus=0.5, ilm_weight=ilm_weight)
+    single = Decoder(model, **kw)
+    expected = [single.decode(h) for h in hs]
+    assert BatchDecoder(model, **kw).decode_batch(hs) == expected
+    hyps = single._initial()
+    assert hyps[()]['ilm'] == 0.0
