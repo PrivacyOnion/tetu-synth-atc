@@ -117,6 +117,22 @@ def build(a):
 
 
 # ------------------------------------------------------------------------------------------- decoding
+def pad_wavs(wavs, start=0.0, end=0.0, level_db=-60.0, seed=0):
+    """Surround each clip with low-level noise. Corpus clips start on the first syllable, while a live stream
+    always has audio before the push-to-talk: padding the start simulates that left context."""
+    if start <= 0 and end <= 0:
+        return wavs
+    rng = np.random.default_rng(seed)
+    amp = 10 ** (level_db / 20)
+    out = []
+    for w in wavs:
+        w = np.asarray(w, np.float32)
+        a = (rng.standard_normal(int(start * 16000)) * amp).astype(np.float32)
+        b = (rng.standard_normal(int(end * 16000)) * amp).astype(np.float32)
+        out.append(np.concatenate([a, w, b]))
+    return out
+
+
 def encode(model, processor, wavs, lookahead, batch_size=16):
     """Offline chunked-attention encoding (as in training) -> list of (T_i, D) float tensors on the model device."""
     import torch
@@ -332,7 +348,7 @@ def dev(a):
     items = TR.load_dev_uwb_train(a.n, seed=a.dev_seed)
     res, rows = [], {}
     for la in [int(x) for x in a.lookahead.split(',')]:
-        encs = encode(model, processor, [it['audio'] for it in items], la)
+        encs = encode(model, processor, pad_wavs([it['audio'] for it in items], a.pad_start, a.pad_end, a.pad_db), la)
         grid = [(0.0, 0.0, 1, 0.0)] if not a.grid else [(0.0, 0.0, 1, 0.0), (0.0, 0.0, a.beam, 0.0), (0.0, 0.5, a.beam, 0.0),
                                                          (0.0, 0.0, a.beam, -0.5)] + [
             (w, b, a.beam, 0.0) for w in (0.1, 0.2, 0.3, 0.45) for b in (0.5, 1.0, 1.5, 2.0)]
@@ -366,7 +382,7 @@ def test(a):
     for corpus in a.corpora.split(','):
         items = E.load_corpus(corpus) if hasattr(E, 'load_corpus') else E.load_eval(corpus)
         for la in [int(x) for x in a.lookahead.split(',')]:
-            encs = encode(model, processor, [it['audio'] for it in items], la)
+            encs = encode(model, processor, pad_wavs([it['audio'] for it in items], a.pad_start, a.pad_end, a.pad_db), la)
             hyps = run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=a.lm_weight, len_bonus=a.len_bonus,
                               beam=a.beam, max_sym=a.max_sym, blank_bias=a.blank_bias)
             s, _ = E.score(items, hyps)
@@ -398,6 +414,9 @@ def main(argv=None):
     ap.add_argument('--max-sym', type=int, default=10, help='max tokens per 80 ms frame: the streaming encoder emits in bursts at chunk ends, 2 dropped word pieces')
     ap.add_argument('--blank-bias', type=float, default=0.0)
     ap.add_argument('--pairs', default='', help="dev: comma list of lm_weight:len_bonus decoded on one encoding")
+    ap.add_argument('--pad-start', type=float, default=0.0, help='seconds of low-level noise before each clip')
+    ap.add_argument('--pad-end', type=float, default=0.0, help='seconds of low-level noise after each clip')
+    ap.add_argument('--pad-db', type=float, default=-60.0, help='padding noise level, dBFS')
     ap.add_argument('--dump', default='', help='dev: jsonl of id/ref/hyp<la> (last setting of each lookahead)')
     a = ap.parse_args(argv)
     {'build': build, 'dev': dev, 'test': test}[a.mode](a)
