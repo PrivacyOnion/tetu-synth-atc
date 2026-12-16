@@ -482,6 +482,9 @@ SCENARIOS = [
 P_SHORT = float(os.environ.get('TSA_P_SHORT', '0.10'))
 # probability of a paired two-speaker English ACC exchange (ATCO + pilot readback, or check-in + reply)
 P_EXCH = float(os.environ.get('TSA_P_EXCH', '0.06'))
+# Share of pilot turns (default 0.5). Real-radio errors are mostly on pilots (dev: 29 % WER vs 9 % for controllers),
+# so pilot-heavy corpora can be generated with e.g. TSA_P_PILOT=0.75.
+P_PILOT = float(os.environ.get('TSA_P_PILOT', '0.5'))
 # optional per-scenario weight multipliers for English generation, e.g. TSA_SCEN_BOOST="LKAA:4,LKPR:2"
 SCEN_BOOST = {k: float(v) for k, v in (x.split(':') for x in os.environ.get('TSA_SCEN_BOOST', '').split(',') if ':' in x)}
 
@@ -921,7 +924,7 @@ class Gen:
             sc = r.choices(SCENARIOS, weights=[s['w'] * max(1 - s['fr'], 0.35) * SCEN_BOOST.get(s['name'], 1.0) for s in SCENARIOS])[0]
         swiss = sc['swiss'] and r.random() < 0.75
         cs = self.callsign(sc, 'fr' if lang == 'fr' else 'any')
-        role = 'atco' if r.random() < 0.5 else 'pilot'
+        role = 'atco' if r.random() < 1.0 - P_PILOT else 'pilot'
         u = Utt(lang)
         kind = self._compose(u, sc, cs, lang, role, swiss)
         # code switching / greetings / closings

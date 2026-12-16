@@ -47,6 +47,9 @@ kokoro = [
     "kokoro>=0.9.4",         # second neural TTS for asr/kokoro_synth.py (Python < 3.13; see the README)
     "misaki[en]>=0.9.4",
 ]
+voxcpm = [
+    "voxcpm",                # VoxCPM2 (Apache-2.0) cloning / voice design for asr/voxcpm_synth.py
+]
 dev = [
     "pytest>=7.4",
 ]

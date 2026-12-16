@@ -95,7 +95,7 @@ class MixDataset(torch.utils.data.IterableDataset):
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
                  style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False, p_voice=0.0,
-                 voice_corr=0.0, p_vq=0.0):
+                 voice_corr=0.0, p_vq=0.0, p_art=0.0):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
@@ -104,7 +104,7 @@ class MixDataset(torch.utils.data.IterableDataset):
         self.p_speed, self.speed = p_speed, speed
         self.label_engines = label_engines
         self.p_voice = p_voice
-        self.voice_corr, self.p_vq = voice_corr, p_vq
+        self.voice_corr, self.p_vq, self.p_art = voice_corr, p_vq, p_art
 
     def _one(self, rng, chans, source, prev, prev_engine):
         for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
@@ -135,7 +135,7 @@ class MixDataset(torch.utils.data.IterableDataset):
                 y = _load(r['audio_filepath'])
         else:
             y = _load(r['audio_filepath'])
-        y = np.asarray(y, np.float32)
+        y = radio_artifacts(np.asarray(y, np.float32), rng, self.p_art, prev)
         if rng.random() < self.p_speed:   # speed perturbation (also shifts pitch); real ATC is faster than the TTS
             import soxr
             f = rng.uniform(*self.speed)
@@ -341,6 +341,48 @@ def stop_loader(dl):
             if w.is_alive():
                 w.kill()
         dl._iterator = None
+
+
+def radio_artifacts(y, rng, p, other=None):
+    """Receiver/radio artifacts added after the channel, beyond the calibrated radio4 mix: real radio audio
+    has more of these than the synthetic channel draws, and a model that has heard them deletes fewer words.
+    - impulsive crackle: Poisson 1-15 bursts/s, 1-8 ms each, -18..-3 dB re peak (p 0.4);
+    - squelch chatter: 1-3 dropouts of 20-85 ms to a -40..-25 dB floor (p 0.25);
+    - background talker: another utterance at 12-25 dB below the speech, not labelled (p 0.2, needs `other`);
+    - whistle: a 300-3000 Hz tone, slowly modulated, -30..-15 dB re speech RMS (p 0.15).
+    The clip is selected with probability p; its length never changes."""
+    if p <= 0 or rng.random() >= p or len(y) < SR // 4:
+        return y
+    y0, y = y, np.asarray(y, np.float64).copy()
+    n = len(y)
+    peak = float(np.max(np.abs(y))) or 1.0
+    rms = float(np.sqrt(np.mean(y ** 2))) + 1e-9
+    if rng.random() < 0.4:
+        for _ in range(int(rng.poisson(rng.uniform(1, 15) * n / SR))):
+            L = max(8, int(rng.uniform(0.001, 0.008) * SR))
+            s0 = int(rng.integers(0, max(1, n - L)))
+            y[s0:s0 + L] += rng.standard_normal(L)[:n - s0] * np.hanning(L)[:n - s0] * peak * 10 ** (rng.uniform(-18, -3) / 20)
+    if rng.random() < 0.25:
+        for _ in range(int(rng.integers(1, 4))):
+            L = int(rng.uniform(0.02, 0.085) * SR)
+            s0 = int(rng.integers(0, max(1, n - L)))
+            seg = slice(s0, min(n, s0 + L))
+            y[seg] = rng.standard_normal(seg.stop - seg.start) * rms * 10 ** (rng.uniform(-40, -25) / 20)
+    if other is not None and len(other) > SR // 4 and rng.random() < 0.2:
+        o = np.asarray(other, np.float64)
+        o = np.tile(o, int(np.ceil(n / len(o))) + 1)
+        st = int(rng.integers(0, len(o) - n + 1))
+        o = o[st:st + n]
+        o_rms = float(np.sqrt(np.mean(o ** 2))) + 1e-9
+        y += o / o_rms * rms * 10 ** (-rng.uniform(12, 25) / 20)
+    if rng.random() < 0.15:
+        t = np.arange(n) / SR
+        am = 1.0 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.2, 2.0) * t + rng.uniform(0, 2 * np.pi))
+        y += np.sin(2 * np.pi * rng.uniform(300, 3000) * t + rng.uniform(0, 2 * np.pi)) * am * rms * 10 ** (rng.uniform(-30, -15) / 20)
+    if not np.all(np.isfinite(y)):
+        return y0
+    pk = float(np.max(np.abs(y))) or 1.0
+    return (y / max(pk, 1.0)).astype(np.float32)
 
 
 def ptt_clip(y, rng, p):
@@ -649,6 +691,18 @@ def load_dev_uwb_train(n, seed=11):
     return items
 
 
+def load_dev_pooled(n, seeds='11'):
+    """Union of several UWB-train dev subsets (comma list of seeds), duplicates removed: selecting checkpoints on
+    one 800-clip subset over-fits it (selection bias), two pooled subsets are steadier."""
+    items, seen = [], set()
+    for s in (int(x) for x in str(seeds).split(',') if x.strip()):
+        for it in load_dev_uwb_train(n, seed=s):
+            if it['id'] not in seen:
+                seen.add(it['id'])
+                items.append(it)
+    return items
+
+
 def dev_eval(model, processor, items, lookaheads=(0, 6), dump=None):
     """WER per lookahead; with dump=path also writes every hypothesis (per-utterance regression analysis)."""
     import eval_asr as E
@@ -708,6 +762,12 @@ def main(argv=None):
                     help='prob. of Praat speaker perturbation (formant shift, pitch median, pitch range) on the clean voice')
     ap.add_argument('--voice-corr', type=float, default=0.0,
                     help='share of --p-voice draws whose pitch follows the formant shift (natural voices); rest independent')
+    ap.add_argument('--p-art', type=float, default=0.0,
+                    help='prob. of extra radio artifacts after the channel: crackle, squelch dropouts, background talker, whistle')
+    ap.add_argument('--style-w', default='0.4,0.4,0.2', help='on-the-fly channel style weights atco2,uwb,wild')
+    ap.add_argument('--dev-seeds', default='11', help='comma list of UWB-train dev subsets, pooled (e.g. 11,12)')
+    ap.add_argument('--llrd', type=float, default=1.0,
+                    help='layer-wise lr decay: encoder layer i gets lr * llrd^(L-1-i) (e.g. 0.9; 1 = off)')
     ap.add_argument('--p-vq', type=float, default=0.0,
                     help='prob. of voice-quality perturbation on the clean voice: MNRU roughness, pitch tremor, loudness drift')
     ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
@@ -830,22 +890,39 @@ def main(argv=None):
             if (p.ndim == 2 and n.startswith('encoder.') and 'pos' not in n and min(p.shape) >= 64):
                 return 'muon'
             return 'enc'
-        G = {}
+        G, GN = {}, {}
         for n, p in named:
             G.setdefault(group(n, p), []).append(p)
+            GN.setdefault(group(n, p), []).append(n)
         if not a.train_joint:
+            GN.pop('joint', None)
             for p in G.pop('joint', []):
                 p.requires_grad_(False)
+        n_layers = len(model.encoder.layers)
+
+        def by_layer(key, lr, wd):
+            """Param groups of `key`, split by layer-wise lr decay (--llrd): encoder layer i gets
+            lr * llrd^(n_layers-1-i), so low layers (where synthetic fine-tuning hurts real speech) move less."""
+            if a.llrd == 1.0:
+                return [dict(params=G.get(key, []), lr=lr, weight_decay=wd)]
+            out = {}
+            for n, p in zip(GN.get(key, []), G.get(key, [])):
+                m = re.match(r'encoder\.layers\.(\d+)\.', n)
+                mult = a.llrd ** (n_layers - 1 - int(m.group(1))) if m else 1.0
+                out.setdefault(mult, []).append(p)
+            return [dict(params=v, lr=lr * k, weight_decay=wd) for k, v in sorted(out.items())]
         for k, v in G.items():
             print(f'group {k}: {sum(p.numel() for p in v) / 1e6:.2f}M', flush=True)
         params = [p for v in G.values() for p in v]
-        ag = [dict(params=G.get('enc', []), lr=a.lr, weight_decay=a.wd),
-              dict(params=G.get('norm', []), lr=a.lr * a.lr_norm_mult, weight_decay=0.0),
+        ag = [*by_layer('enc', a.lr, a.wd),
+              *by_layer('norm', a.lr * a.lr_norm_mult, 0.0),
               dict(params=G.get('proj', []), lr=a.lr * a.lr_proj_mult, weight_decay=a.wd),
               dict(params=G.get('dec', []), lr=a.lr_dec, weight_decay=0.0)]
         if a.train_joint:
             ag.append(dict(params=G.get('joint', []), lr=a.lr_joint, weight_decay=0.0))
-        opts = [torch.optim.Muon(G['muon'], lr=a.lr * a.muon_lr_mult, weight_decay=a.wd, momentum=0.95, nesterov=True,
+        if a.llrd != 1.0:
+            print(f'layer-wise lr decay {a.llrd}: layer 0 x{a.llrd ** (n_layers - 1):.3f}, layer {n_layers - 1} x1', flush=True)
+        opts = [torch.optim.Muon(by_layer('muon', a.lr * a.muon_lr_mult, a.wd), lr=a.lr * a.muon_lr_mult, weight_decay=a.wd, momentum=0.95, nesterov=True,
                                  adjust_lr_fn='match_rms_adamw'),
                 torch.optim.AdamW([g for g in ag if g['params']], lr=a.lr, betas=(0.9, 0.98), fused=True)]
     else:
@@ -868,14 +945,15 @@ def main(argv=None):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
                     p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None,
-                    p_voice=a.p_voice, voice_corr=a.voice_corr, p_vq=a.p_vq)
+                    p_voice=a.p_voice, voice_corr=a.voice_corr, p_vq=a.p_vq, p_art=a.p_art,
+                    style_w=tuple(float(x) for x in a.style_w.split(',')))
     def make_loader():
         # timeout: a worker stuck in C code (as Praat once was) would otherwise stall the run silently at 0 % GPU
         return torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                            persistent_workers=True, timeout=a.loader_timeout if a.workers else 0)
     dl = make_loader()
     restarts = 0
-    dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None
+    dev = load_dev_pooled(a.dev_uwb_train, a.dev_seeds) if a.dev_uwb_train else None
     dev_syn = load_dev_synth(a.dev_synth, a.dev_synth_n) if a.dev_synth else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
     bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')

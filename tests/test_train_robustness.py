@@ -78,3 +78,59 @@ def test_stalled_loader_times_out_and_restarts(tmp_path):
     it = iter(dl)
     assert next(it) == 0 and next(it) == 1      # fresh workers, second generation does not hang
     T.stop_loader(dl)
+
+
+def _clip(sec=2.0, seed=0):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(T.SR * sec)) / T.SR
+    return (0.2 * np.sin(2 * np.pi * 180 * t) * (1 + 0.5 * np.sin(2 * np.pi * 3 * t))
+            + 0.01 * rng.standard_normal(len(t))).astype(np.float32)
+
+
+def test_radio_artifacts_off_and_short_are_identity():
+    import numpy as np
+    y = _clip()
+    assert T.radio_artifacts(y, np.random.default_rng(0), 0.0) is y
+    s = _clip(0.1)
+    assert T.radio_artifacts(s, np.random.default_rng(0), 1.0) is s
+
+
+def test_radio_artifacts_keeps_length_range_and_changes():
+    import numpy as np
+    y, other = _clip(), _clip(1.0, seed=1)
+    changed = 0
+    for s in range(30):
+        out = T.radio_artifacts(y, np.random.default_rng(s), 1.0, other)
+        assert out.shape == y.shape and out.dtype == np.float32
+        assert np.all(np.isfinite(out)) and np.max(np.abs(out)) <= 1.0
+        changed += not np.allclose(out, y)
+    assert changed >= 20
+
+
+def test_radio_artifacts_deterministic():
+    import numpy as np
+    y = _clip()
+    a = T.radio_artifacts(y, np.random.default_rng(3), 1.0, _clip(0.5))
+    b = T.radio_artifacts(y, np.random.default_rng(3), 1.0, _clip(0.5))
+    assert np.array_equal(a, b)
+
+
+def test_load_dev_pooled_dedupes(monkeypatch):
+    fake = {11: [{'id': 'a'}, {'id': 'b'}], 12: [{'id': 'b'}, {'id': 'c'}]}
+    monkeypatch.setattr(T, 'load_dev_uwb_train', lambda n, seed=11: fake[seed])
+    assert [it['id'] for it in T.load_dev_pooled(800, '11,12')] == ['a', 'b', 'c']
+    assert [it['id'] for it in T.load_dev_pooled(800, '12')] == ['b', 'c']
+
+
+def test_muon_accepts_per_layer_groups():
+    if not hasattr(torch.optim, 'Muon'):
+        pytest.skip('torch without Muon')
+    w1, w2 = torch.nn.Parameter(torch.randn(64, 64)), torch.nn.Parameter(torch.randn(64, 64))
+    opt = torch.optim.Muon([dict(params=[w1], lr=0.02 * 0.5, weight_decay=0.0), dict(params=[w2], lr=0.02, weight_decay=0.0)],
+                           lr=0.02, momentum=0.95, nesterov=True, adjust_lr_fn='match_rms_adamw')
+    a1, a2 = w1.detach().clone(), w2.detach().clone()
+    (w1.sum() + w2.sum()).backward()
+    opt.step()
+    d1, d2 = (w1 - a1).norm().item(), (w2 - a2).norm().item()
+    assert 0 < d1 < d2 and abs(d2 / d1 - 2.0) < 0.05     # the half-lr group moves half as far
