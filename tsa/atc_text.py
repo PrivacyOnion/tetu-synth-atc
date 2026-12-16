@@ -188,9 +188,11 @@ SCENARIOS = [
     dict(name='LKAA', country='cz', fr=0.0, swiss=False, w=14, acc=True,   # Praha ACC en-route sectors
          fac={'twr': ('praha radar', ''), 'app': ('praha radar', ''), 'ctl': ('praha radar', ''), 'gnd': ('praha radar', '')},
          # English sector names dominate the UWB-ATCC references (warsaw, munich, vienna); local forms kept rarer
-         nxt=['wien radar', 'vienna radar', 'rhein radar', 'munich radar', 'munich radar', 'warsaw radar',
-              'warsaw radar', 'bratislava control', 'praha arrival', 'praha radar', 'langen radar',
-              'bremen radar', 'vienna control', 'warsaw control', 'praha information', 'brno radar', 'ruzyne tower'],
+         # hand-off mix from the dev coverage audit: ~40 % to another Praha sector, then rhein, warsaw, bratislava
+         nxt=['praha radar'] * 9 + ['rhein radar'] * 4 + ['warsaw radar'] * 3 + ['bratislava control'] * 2 + [
+              'bratislava radar', 'wien radar', 'vienna radar', 'munich radar', 'munich radar', 'praha arrival',
+              'langen radar', 'bremen radar', 'vienna control', 'warsaw control', 'praha information', 'brno radar',
+              'ruzyne tower'],
          rwy=['zero six', 'two four', 'one two', 'three zero'],
          dest=['frankfurt', 'vienna', 'warsaw', 'munich', 'moscow', 'istanbul', 'kiev', 'budapest', 'berlin', 'prague'],
          wpt=['kolad', 'abrax', 'varik', 'letko', 'kemad', 'odnem', 'lagar', 'tomti', 'marem', 'vemut', 'padka', 'makal',
@@ -1235,7 +1237,7 @@ class Gen:
 
         if role == 'atco':
             sub = r.choices(['level', 'reach', 'route', 'handoff', 'ident', 'expect', 'reqlvl', 'speed', 'traffic',
-                             'ride', 'courtesy', 'check'], weights=[15, 9, 13, 16, 15, 6, 5, 4, 4, 2, 4, 7])[0]
+                             'ride', 'courtesy', 'check'], weights=[15, 9, 13, 18, 18, 6, 5, 4, 4, 2, 4, 7])[0]
             # Occasional greeting before callsign on ident, or callsign-less follow-up on short clearances
             if sub == 'ident' and r.random() < 0.14:
                 u.w(P('good morning', 'good afternoon', 'good evening', 'hello')).brk()
@@ -1499,14 +1501,15 @@ class Gen:
             return 'enroute_check'
 
         # ---------------------------------------------------------------- pilot side
+        # check-ins are ~1 in 4 pilot turns on a busy sector (dev coverage audit: 10 % of all turns open with 'praha')
         sub = r.choices(['initial', 'reach', 'readback', 'request', 'reply', 'report', 'bye', 'ride'],
-                        weights=[20, 6, 32, 11, 9, 9, 9, 4])[0]
+                        weights=[30, 6, 32, 11, 9, 9, 9, 4])[0]
         if sub == 'initial':
             gm = r.choices(['fac_greet_cs', 'fac_cs_greet', 'greet_fac_cs', 'fac_cs', 'cs_only'],
                            weights=[52, 12, 10, 18, 8])[0]
             fac_s = own_call(0.70) if r.random() < 0.85 else S(r.choice(nxt), 0.70)
             if gm == 'fac_greet_cs':
-                u.extend(Utt('en').w(fac_s).toks).w(P('good morning', 'good afternoon', 'good evening', 'good day', 'hello')).brk(); C(); u.brk()
+                u.extend(Utt('en').w(fac_s).toks).w(P('good morning', 'good afternoon', 'good evening', 'good day', 'hello', 'hello')).brk(); C(); u.brk()
             elif gm == 'fac_cs_greet':
                 u.extend(Utt('en').w(fac_s).toks); C(); u.w(P('good morning', 'good evening', 'good afternoon', 'good day')).brk()
             elif gm == 'greet_fac_cs':
