@@ -38,7 +38,7 @@ from cosyvoice_synth import build_manifest_row, load_done_uids, load_pools, pick
 from kokoro_synth import tts_text
 
 DEFAULT_MODEL = 'openbmb/VoxCPM2'
-MODE_W = {'clone': 0.4, 'clone_style': 0.3, 'design': 0.3}
+MODE_W = {'clone': 0.0, 'clone_style': 0.6, 'design': 0.4}   # plain clone: every output rejected in the T4 smoke test, see log
 STYLES = ['slightly faster', 'fast and clipped', 'calm and steady', 'tense, hurried', 'flat and tired',
           'loud and clear', 'quiet, a little mumbled', 'busy, speaking quickly', 'relaxed, routine tone']
 # Accents heard on central-European ATC frequencies, weighted toward the UWB/ATCO2 airspace.
@@ -104,7 +104,7 @@ def parse_args(argv=None):
     ap.add_argument('--seed', type=int, default=1, help='RNG seed (also shards manifest.<seed>.jsonl)')
     ap.add_argument('--prefix', default='vox')
     ap.add_argument('--model', default=DEFAULT_MODEL)
-    ap.add_argument('--modes', default='clone:0.4,clone_style:0.3,design:0.3')
+    ap.add_argument('--modes', default='clone:0,clone_style:0.6,design:0.4')
     ap.add_argument('--steps', type=int, default=10, help='diffusion inference timesteps')
     ap.add_argument('--qc-model', default='nvidia/nemotron-3.5-asr-streaming-0.6b', help="'' disables inline QC")
     ap.add_argument('--qc-python', default='', help='other interpreter for the QC worker (separate venv)')
@@ -161,7 +161,7 @@ def main(argv=None):
         return [round(M4.wer_counts(norm(r['text']).split(), norm(h).split())[0] / max(1, len(norm(r['text']).split())), 3)
                 for r, h in zip(rows, hyps)]
 
-    pend, idx, fails, seconds, t0 = [], 0, 0, 0.0, time.monotonic()
+    pend, idx, fails, seconds, t0, rejects = [], 0, 0, 0.0, time.monotonic(), {}
     with open(man_path, 'a', encoding='utf-8') as man:
         def flush():
             nonlocal n_ok, seconds
@@ -215,6 +215,10 @@ def main(argv=None):
                 continue
             y = postprocess_audio(raw, sr_in, 16000, resample_fn=soxr.resample)
             if y is None:                         # empty, too short/long or not finite: counts as a failure
+                arr = np.asarray(raw, np.float32).reshape(-1) if raw is not None else np.zeros(0, np.float32)
+                rejects[mode] = rejects.get(mode, 0) + 1
+                print(f'rejected {mode}: {len(arr) / sr_in:.2f} s raw, peak {float(np.abs(arr).max()) if arr.size else 0:.3f}, '
+                      f'finite {bool(np.isfinite(arr).all())} | rejects so far {rejects}', flush=True)
                 fails += 1
                 if fails >= 50:
                     raise RuntimeError('50 consecutive unusable VoxCPM2 outputs')

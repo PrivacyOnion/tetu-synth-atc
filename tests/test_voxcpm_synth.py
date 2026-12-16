@@ -12,7 +12,7 @@ V = pytest.importorskip('voxcpm_synth')
 
 def test_mode_weights():
     c = collections.Counter(V.pick_mode(random.Random(f's{i}')) for i in range(4000))
-    assert abs(c['clone'] / 4000 - 0.4) < 0.03 and abs(c['design'] / 4000 - 0.3) < 0.03
+    assert c['clone'] == 0 and abs(c['clone_style'] / 4000 - 0.6) < 0.03 and abs(c['design'] / 4000 - 0.4) < 0.03
 
 
 def test_design_description_grammar_and_fields():
