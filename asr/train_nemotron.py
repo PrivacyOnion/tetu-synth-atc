@@ -583,6 +583,9 @@ def main(argv=None):
     ap.add_argument('--adv-warm', type=float, default=0.3, help='fraction of steps to ramp reversal (0 = immediate)')
     ap.add_argument('--spec-fw', type=int, default=20, help='SpecAugment max frequency-mask width (mel bins)')
     ap.add_argument('--ema', type=float, default=0.0, help='EMA decay of the weights (0 = off); dev/best use the EMA')
+    ap.add_argument('--anchor', type=float, default=0.0,
+                    help='per-step pull of trainable weights toward --anchor-from (decoupled L2-SP; 0 = off)')
+    ap.add_argument('--anchor-from', default='nvidia/nemotron-3.5-asr-streaming-0.6b')
     ap.add_argument('--dec-freeze-frac', type=float, default=0.0,
                     help='freeze the RNN-T predictor for the last fraction of the steps (run6 autopsy: ILM drift)')
     ap.add_argument('--seed', type=int, default=0)
@@ -697,6 +700,25 @@ def main(argv=None):
     # EMA of the weights: Muon's late updates in L00-L17 are ~orthogonal run to run (diffusion, run6 autopsy);
     # averaging keeps the consistent part. Warm-up: decay grows as (1+s)/(10+s) up to --ema.
     ema = [p.detach().clone() for p in params] if a.ema > 0 else None
+    # Anchor (decoupled L2-SP): after each step pull trainable weights toward a reference checkpoint (default
+    # the pretrained base). Post-hoc 85/15 interpolation with the base cut run19 dev WER 20.77 -> 20.12: synthetic
+    # fine-tuning erodes real-speech robustness that the base still holds.
+    anc_p = anc_ref = None
+    if a.anchor > 0:
+        from safetensors.torch import load_file
+        ref_dir = a.anchor_from if os.path.isdir(a.anchor_from) else __import__('huggingface_hub').snapshot_download(a.anchor_from)
+        ref = {}
+        for f in sorted(os.listdir(ref_dir)):
+            if f.endswith('.safetensors'):
+                ref.update(load_file(os.path.join(ref_dir, f)))
+        ids = {id(p) for p in params}
+        anc_p, anc_ref = [], []
+        for n, p in model.named_parameters():
+            if id(p) in ids and n in ref and ref[n].shape == p.shape:
+                anc_p.append(p)
+                anc_ref.append(ref[n].to(p.device, p.dtype))
+        del ref
+        print(f'anchor {a.anchor} toward {ref_dir}: {sum(p.numel() for p in anc_p) / 1e6:.1f}M params', flush=True)
 
     def swap_ema():
         if ema is not None:
@@ -740,6 +762,9 @@ def main(argv=None):
             o.step()
             sc.step()
             o.zero_grad(set_to_none=True)
+        if anc_p:
+            with torch.no_grad():
+                torch._foreach_lerp_(anc_p, anc_ref, a.anchor)
         if ema is not None:
             dcy = min(a.ema, (1 + step) / (10 + step))
             with torch.no_grad():
