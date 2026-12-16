@@ -192,6 +192,52 @@ def set_level(y, rng):
     return (y / pk * 0.99 if pk > 0.99 else y).astype(np.float32)
 
 
+def run_guarded(fn, timeout):
+    """Run fn() -> 1-D array in a forked child and return its result as float64, or None if it fails or runs
+    past `timeout` seconds (the child is then killed). Praat's 'Change gender' can spin forever inside C code on
+    some clips, where no Python-level timeout can interrupt it; a stuck call froze a DataLoader worker and with
+    it the whole run. Without fork (Windows) fn runs in-process."""
+    if not hasattr(os, 'fork'):
+        return np.asarray(fn(), np.float64)
+    import select
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:                                   # child: compute, write raw float64 bytes, exit without cleanup
+        code = 1
+        try:
+            os.close(r)
+            buf = np.ascontiguousarray(fn(), np.float64).tobytes()
+            view = memoryview(buf)
+            while view:
+                view = view[os.write(w, view):]
+            code = 0
+        finally:
+            os._exit(code)
+    os.close(w)
+    chunks, deadline, ok = [], time.monotonic() + timeout, False
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([r], [], [], left)[0]:
+                break                              # timed out
+            chunk = os.read(r, 1 << 20)
+            if not chunk:
+                ok = True                          # EOF: child closed the pipe
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(r)
+        if not ok:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+        _, status = os.waitpid(pid, 0)
+    if not ok or status != 0:
+        return None
+    return np.frombuffer(b''.join(chunks), np.float64)
+
+
 def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0.6, 1.6)):
     """Speaker perturbation of the clean voice (NANSY-style), before the radio channel: Praat 'Change gender'
     (PSOLA, ~120x real time) with a random formant shift (vocal-tract length), a random absolute pitch median
@@ -208,9 +254,12 @@ def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0
         fr = float(np.exp(rng.uniform(np.log(formant[0]), np.log(formant[1]))))
         f0 = float(np.exp(rng.uniform(np.log(pitch[0]), np.log(pitch[1]))))
         pr = float(rng.uniform(*prange))
-        snd = parselmouth.Sound(np.asarray(y, np.float64), SR)
-        out = call(snd, 'Change gender', 75, 600, fr, f0, pr, 1.0).values[0]
-        if len(out) != len(y) or not np.all(np.isfinite(out)):
+
+        def change():
+            snd = parselmouth.Sound(np.asarray(y, np.float64), SR)
+            return call(snd, 'Change gender', 75, 600, fr, f0, pr, 1.0).values[0]
+        out = run_guarded(change, timeout=2.0 + 0.5 * len(y) / SR)
+        if out is None or len(out) != len(y) or not np.all(np.isfinite(out)):
             return y
         peak = float(np.max(np.abs(out))) or 1.0
         return (out / max(peak, 1.0)).astype(np.float32)

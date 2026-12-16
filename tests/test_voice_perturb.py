@@ -25,3 +25,33 @@ def test_voice_perturb_keeps_length_and_range():
     out = T.voice_perturb(y, np.random.default_rng(1), 1.0)
     assert out.shape == y.shape and out.dtype == np.float32
     assert np.max(np.abs(out)) <= 1.0 and not np.allclose(out, y)
+
+
+def test_run_guarded_returns_result():
+    out = T.run_guarded(lambda: np.arange(5.0), timeout=10)
+    assert np.array_equal(out, np.arange(5.0))
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='needs fork')
+def test_run_guarded_kills_hung_call():
+    import time
+
+    def spin():
+        while True:
+            pass
+    t = time.monotonic()
+    assert T.run_guarded(spin, timeout=0.5) is None
+    assert time.monotonic() - t < 5
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='needs fork')
+def test_run_guarded_failure_is_none():
+    def boom():
+        raise RuntimeError('x')
+    assert T.run_guarded(boom, timeout=5) is None
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='needs fork')
+def test_run_guarded_large_output():
+    out = T.run_guarded(lambda: np.ones(16000 * 30), timeout=10)   # bigger than a pipe buffer
+    assert out.shape == (16000 * 30,) and out.sum() == 16000 * 30
