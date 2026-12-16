@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -47,9 +48,10 @@ def read_rows(path):
 
 
 def keep_text(text, min_words=4, max_words=40):
-    """Transcripts usable for a twin: enough words, plain letters/digits/apostrophes only."""
-    words = (text or '').split()
-    return min_words <= len(words) <= max_words and all(w.replace("'", '').isalnum() for w in words)
+    """Transcripts usable for a twin: enough words, letters only (digits would be read differently by the TTS);
+    sentence punctuation is allowed and kept for the TTS prosody."""
+    words = re.sub(r'[.,?!;:]', ' ', text or '').split()
+    return min_words <= len(words) <= max_words and all(w.replace("'", '').replace('-', '').isalpha() for w in words)
 
 
 def pool(a):
@@ -162,7 +164,8 @@ def twins(a):
     with open(man, 'a', encoding='utf-8') as fo:
         for r in todo:
             rng = random.Random(f'twin-{r["uid"]}')
-            text = r['vp_text'][:1].upper() + r['vp_text'][1:] + '.'
+            text = r['vp_text'].strip().rstrip('.,;:')
+            text = text[:1].upper() + text[1:] + ('' if text.endswith(('?', '!')) else '.')
             try:
                 if synth_fn is None:      # dry run: a buzz as long as the human clip
                     n = int(r['duration'] * SR)

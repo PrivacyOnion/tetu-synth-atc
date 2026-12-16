@@ -160,6 +160,7 @@ def test_cli_validation(capsys, extra, msg):
 
 def test_keep_text():
     assert ht.keep_text('the commission has proposed this')
+    assert ht.keep_text("we must act, now. it's well-known!")
     assert not ht.keep_text('too short')
     assert not ht.keep_text('numbers like 3.5 percent are out')
 
