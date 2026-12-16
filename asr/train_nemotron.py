@@ -94,7 +94,7 @@ class MixDataset(torch.utils.data.IterableDataset):
     """Infinite weighted mixture of manifests with on-the-fly radio + long-form concatenation."""
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
-                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False):
+                 style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False, p_voice=0.0):
         self.sources = sources            # list of (rows, weight, spec)
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
@@ -102,6 +102,7 @@ class MixDataset(torch.utils.data.IterableDataset):
         self.seed = seed
         self.p_speed, self.speed = p_speed, speed
         self.label_engines = label_engines
+        self.p_voice = p_voice
 
     def _one(self, rng, chans, source, prev, prev_engine):
         for _ in range(20):            # skip unreadable / corrupted files instead of killing the worker
@@ -123,7 +124,7 @@ class MixDataset(torch.utils.data.IterableDataset):
         clean = r.get('clean')
         info = None
         if clean and (r.get('always_fly') or rng.random() < self.p_fly) and os.path.exists(clean):
-            y = ptt_clip(_load(clean), rng, self.p_clip)
+            y = ptt_clip(voice_perturb(_load(clean), rng, self.p_voice), rng, self.p_clip)
             st = self.styles[int(rng.choice(len(self.styles), p=self.style_w))]
             try:
                 y, info = chans[st](y, rng, role=r.get('role', 'pilot'), interferer=prev)
@@ -189,6 +190,32 @@ def set_level(y, rng):
     y = y * g
     pk = np.abs(y).max()
     return (y / pk * 0.99 if pk > 0.99 else y).astype(np.float32)
+
+
+def voice_perturb(y, rng, p, formant=(0.84, 1.2), pitch=(85.0, 270.0), prange=(0.6, 1.6)):
+    """Speaker perturbation of the clean voice (NANSY-style), before the radio channel: Praat 'Change gender'
+    (PSOLA, ~120x real time) with a random formant shift (vocal-tract length), a random absolute pitch median
+    covering male and female voices, and a random pitch-range factor (flat vs. lively intonation). The TTS
+    engines have few distinct speakers; this pushes the encoder to ignore who is speaking."""
+    if p <= 0 or rng.random() >= p or len(y) < SR // 4:
+        return y
+    try:
+        import parselmouth
+        from parselmouth.praat import call
+    except ImportError:
+        return y
+    try:
+        fr = float(np.exp(rng.uniform(np.log(formant[0]), np.log(formant[1]))))
+        f0 = float(np.exp(rng.uniform(np.log(pitch[0]), np.log(pitch[1]))))
+        pr = float(rng.uniform(*prange))
+        snd = parselmouth.Sound(np.asarray(y, np.float64), SR)
+        out = call(snd, 'Change gender', 75, 600, fr, f0, pr, 1.0).values[0]
+        if len(out) != len(y) or not np.all(np.isfinite(out)):
+            return y
+        peak = float(np.max(np.abs(out))) or 1.0
+        return (out / max(peak, 1.0)).astype(np.float32)
+    except Exception:
+        return y
 
 
 def ptt_clip(y, rng, p):
@@ -552,6 +579,8 @@ def main(argv=None):
     ap.add_argument('--p-clip', type=float, default=0.0, help='push-to-talk onset/offset clipping prob (clean renders)')
     ap.add_argument('--p-concat', type=float, default=0.25)
     ap.add_argument('--max-dur', type=float, default=20.0)
+    ap.add_argument('--p-voice', type=float, default=0.0,
+                    help='prob. of Praat speaker perturbation (formant shift, pitch median, pitch range) on the clean voice')
     ap.add_argument('--p-vtlp', type=float, default=0.0, help='vocal-tract length (formant) warp prob, log-mel domain')
     ap.add_argument('--p-tempo', type=float, default=0.0, help='pitch-preserving speed-up prob (log-mel frame axis)')
     ap.add_argument('--tempo-max', type=float, default=1.45)
@@ -705,7 +734,8 @@ def main(argv=None):
     for (rows, w, _), s in zip(sources, specs):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
-                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None)
+                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None,
+                    p_voice=a.p_voice)
     dl = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=a.workers, prefetch_factor=8,
                                      persistent_workers=True)
     dev = load_dev_uwb_train(a.dev_uwb_train) if a.dev_uwb_train else None

@@ -38,6 +38,7 @@ asr = [
     "huggingface_hub>=0.24",
     "pandas>=2.0",
     "pyarrow>=14.0",
+    "praat-parselmouth>=0.4",   # --p-voice speaker perturbation (Praat 'Change gender')
 ]
 omni = [
     "omnivoice",             # zero-shot TTS for asr/omni_synth.py
