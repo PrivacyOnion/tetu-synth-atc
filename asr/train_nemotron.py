@@ -23,6 +23,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import sys
 import time
@@ -558,6 +559,7 @@ def main(argv=None):
     ap.add_argument('--p-eq', type=float, default=0.0, help='random smooth spectral EQ prob, log-mel domain')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
+    ap.add_argument('--freeze-layers', type=int, default=0, help='freeze encoder layers 0..N-1')
     ap.add_argument('--dev-uwb-train', type=int, default=400)
     ap.add_argument('--eval-every', type=int, default=1000)
     ap.add_argument('--log-every', type=int, default=50)
@@ -619,6 +621,25 @@ def main(argv=None):
         for n, p in model.named_parameters():
             if 'subsampling' in n or 'pre_encode' in n:
                 p.requires_grad_(False)
+    if a.freeze_layers > 0:
+        # Per-layer interpolation showed the synthetic-to-real gap lives in the low encoder layers (base-like low
+        # layers + fine-tuned top layers won): keep encoder.layers.0..N-1 fixed and adapt only the upper stack.
+        for n, p in model.named_parameters():
+            m = re.match(r'encoder\.layers\.(\d+)\.', n)
+            if m and int(m.group(1)) < a.freeze_layers:
+                p.requires_grad_(False)
+        # Frozen layers stay in eval mode (conv BatchNorm running stats and dropout), also after dev_eval's train().
+        frozen_mods = list(model.encoder.layers[:a.freeze_layers])
+        _train = model.train
+
+        def train_keep_frozen(mode=True):
+            _train(mode)
+            for fm in frozen_mods:
+                fm.eval()
+            return model
+        model.train = train_keep_frozen
+        model.train()
+        print(f'frozen encoder layers 0..{a.freeze_layers - 1}', flush=True)
     params = [p for p in model.parameters() if p.requires_grad]
     print(f'trainable params: {sum(p.numel() for p in params) / 1e6:.1f}M', flush=True)
     lr_fn = lambda s: min(1.0, (s + 1) / a.warmup) * (
