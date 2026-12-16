@@ -330,7 +330,7 @@ def dev(a):
     import train_nemotron as TR
     model, processor, sp, lm = _load(a)
     items = TR.load_dev_uwb_train(a.n, seed=a.dev_seed)
-    res = []
+    res, rows = [], {}
     for la in [int(x) for x in a.lookahead.split(',')]:
         encs = encode(model, processor, [it['audio'] for it in items], la)
         grid = [(0.0, 0.0, 1, 0.0)] if not a.grid else [(0.0, 0.0, 1, 0.0), (0.0, 0.0, a.beam, 0.0), (0.0, 0.5, a.beam, 0.0),
@@ -338,6 +338,8 @@ def dev(a):
             (w, b, a.beam, 0.0) for w in (0.1, 0.2, 0.3, 0.45) for b in (0.5, 1.0, 1.5, 2.0)]
         if a.lm_weight or a.len_bonus or a.blank_bias:
             grid = [(a.lm_weight, a.len_bonus, a.beam, a.blank_bias)]
+        if a.pairs:
+            grid = [(float(p.split(':')[0]), float(p.split(':')[1]), a.beam, a.blank_bias) for p in a.pairs.split(',')]
         for w, b, k, bb in grid:
             hyps = run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=w, len_bonus=b, beam=k,
                               max_sym=a.max_sym, blank_bias=bb)
@@ -346,9 +348,15 @@ def dev(a):
                  'callsign_f1': s.get('callsign_f1_pct'), 'empty': sum(not h.strip() for h in hyps)}
             print(json.dumps(r), flush=True)
             res.append(r)
+            for it, h in zip(items, hyps):
+                rows.setdefault(it['id'], {'id': it['id'], 'ref': it['ref']})[f'hyp{la}'] = h
     if a.out:
         with open(a.out, 'w') as f:
             json.dump(res, f, indent=1)
+    if a.dump:
+        with open(a.dump, 'w', encoding='utf-8') as f:
+            for r in rows.values():
+                f.write(json.dumps(r) + '\n')
 
 
 def test(a):
@@ -389,6 +397,8 @@ def main(argv=None):
     ap.add_argument('--batch', type=int, default=16, help='utterances per search batch (0 or 1 for single decoding)')
     ap.add_argument('--max-sym', type=int, default=10, help='max tokens per 80 ms frame: the streaming encoder emits in bursts at chunk ends, 2 dropped word pieces')
     ap.add_argument('--blank-bias', type=float, default=0.0)
+    ap.add_argument('--pairs', default='', help="dev: comma list of lm_weight:len_bonus decoded on one encoding")
+    ap.add_argument('--dump', default='', help='dev: jsonl of id/ref/hyp<la> (last setting of each lookahead)')
     a = ap.parse_args(argv)
     {'build': build, 'dev': dev, 'test': test}[a.mode](a)
 
