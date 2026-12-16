@@ -37,7 +37,8 @@
    - `tsa/radio4.py` + `tsa/torch_augment.py`: `Channel(style)(y, rng, role, interferer=None) -> (z, info)` for `atco2`, `uwb`, `wild` (lossy VoIP codecs, early PTT cut-offs, squelch chatter, co-channel crosstalk, noise-only negatives).
 4. **Streaming ASR (`asr/`)**
    - `train_nemotron.py`: fine-tunes `nvidia/nemotron-3.5-asr-streaming-0.6b` with HF Transformers (no NeMo); `rnnt_loss.py` is a pure-PyTorch RNN-T loss with a checkpointed time-sliced joint.
-   - `lm_decode.py`: exact RNN-T beam search with shallow fusion of a KN 4-gram on SentencePiece tokens trained on TSA text (`build` / `dev` grid / `test`), batched (`BatchDecoder`).
+   - `lm_decode.py`: exact RNN-T beam search with shallow fusion of a KN n-gram (`--order`, 6 is best) on SentencePiece tokens trained on TSA text (`build` / `dev` grid / `test`), batched (`BatchDecoder`).
+   - `avg_ckpt.py`: uniform or weighted averaging of checkpoints; also WiSE-FT interpolation with the pretrained base (`--weights 85,15 runX/best <base snapshot>`).
    - `make_synth.py` (parallel Piper corpus), `eval_asr.py` (ATCO2 / UWB / ATCOSIM at every latency), `atc_norm.py` (normaliser, TSA label conventions `tsa_relabel`, `SPELLFIX`), `error_analysis.py`, `weight_autopsy.py`.
 5. **Calibration**
    - `scripts/difficulty.py` (neutral listener: wav2vec2 trained on ATCOSIM only, + DNSMOS), `scripts/ltas_check.py` (200 Hz band LTAS, EN/FR).
@@ -52,11 +53,12 @@
 - **RNN-T decoding**: allow up to 10 symbols per 80 ms frame (HF default). The streaming encoder emits bursts at chunk ends; with 2 symbols, ATCO2 greedy WER went from 25.5 % to 39 %.
 - **`lm_decode` beam=1 is not greedy**: the frame-synchronous search compares complete paths at each frame exit, so the no-emission path often beats a 2-3 token burst (each token costs probability) and short clips come out empty (48 vs 15 empty on 800 dev clips for HF greedy). That deletion bias is why the length bonus matters (beam 4: 23.8 % → 21.9 % dev WER with bonus 0.5). Compare decoders at their tuned settings, not at beam=1.
 - **Many generators on one 40 GB GPU**: Kokoro with inline QC takes ~17 GB, training ~23 GB; CosyVoice processes OOM next to training. In job scripts, never wait with `pgrep -f <pattern>` written in the same command line: it matches itself.
+- **Synthetic fine-tuning erodes real-speech robustness**: continuing from run19 on more synthetic data (run21) drifted dev upward; interpolating 0.85 × run19 + 0.15 × base helps with the LM (dev 20.8 → 19.1 %) though greedy gets worse. `--anchor 1e-4` (per-step pull to the base) keeps continued training stable (run22). Averaging a run's own checkpoints did not help.
 - The Nemotron front-end has no feature normalisation, but measured WER is insensitive to input level on real UWB (raw vs peak-normalised: 35.5 % vs 35.6 %).
 
 ## Current State (`v1.9.0`)
 - **Channel calibration (140 EN voices × 2 draws vs 300 real clips)**: LTAS error 0.45 dB (ATCO2) / 0.96 dB (UWB); neutral-listener WER 79.0 % vs 79.5 % real (ATCO2), 79.6 % vs 80.6 % (UWB); `wild` 75.3 %.
-- **Streaming ASR, best checkpoint (run19), real test sets, WER at 560 ms / 80 ms**: greedy ATCO2 25.0 % / 28.5 %, UWB-ATCC 33.8 % / 38.4 %, ATCOSIM 12.2 % / 13.7 %; with beam + TSA LM ATCO2 23.4 % / 26.4 %, UWB-ATCC 30.5 % / 34.4 %, ATCOSIM 11.5 % / 12.4 % (zero-shot base: 74.2 %, 81.7 %, 42.4 % at 560 ms).
+- **Streaming ASR, best checkpoint (run19), real test sets, WER at 560 ms / 80 ms**: greedy ATCO2 25.0 % / 28.5 %, UWB-ATCC 33.8 % / 38.4 %, ATCOSIM 12.2 % / 13.7 %; with beam + TSA LM ATCO2 23.4 % / 26.4 %, UWB-ATCC 30.5 % / 34.4 %, ATCOSIM 11.5 % / 12.4 %; run19 ⊕ base 85/15 + beam 8 + 6-gram (lm 0.15, bonus 0.8): ATCO2 21.9 % / 25.0 %, UWB-ATCC 29.1 % / 33.4 %, ATCOSIM 10.5 % / 11.5 % (zero-shot base: 74.2 %, 81.7 %, 42.4 % at 560 ms).
 - Training data: Piper (v3/v4), OmniVoice (designed, L1-cloned, 1.8 k-speaker pool), Kokoro (plain and L1-accented), OpenVoice conversions, a little Chatterbox/CosyVoice; ~350 h, all through on-the-fly `radio4`.
 
 ## Known Limits & Next Steps
