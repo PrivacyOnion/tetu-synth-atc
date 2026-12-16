@@ -95,8 +95,9 @@ class MixDataset(torch.utils.data.IterableDataset):
 
     def __init__(self, sources, p_fly=0.5, p_concat=0.25, p_clip=0.0, max_dur=20.0, styles=('atco2', 'uwb', 'wild'),
                  style_w=(0.4, 0.4, 0.2), seed=0, p_speed=0.5, speed=(0.95, 1.15), label_engines=False, p_voice=0.0,
-                 voice_corr=0.0, p_vq=0.0, p_art=0.0):
+                 voice_corr=0.0, p_vq=0.0, p_art=0.0, pairs=None, p_human=0.0):
         self.sources = sources            # list of (rows, weight, spec)
+        self.pairs, self.p_human = pairs or [], p_human   # (human row, TTS twin row) for --adv-human
         self.p_fly, self.p_concat, self.max_dur = p_fly, p_concat, max_dur
         self.p_clip = p_clip
         self.styles, self.style_w = styles, np.array(style_w) / np.sum(style_w)
@@ -142,6 +143,18 @@ class MixDataset(torch.utils.data.IterableDataset):
             y = soxr.resample(y, SR * f, SR).astype(np.float32)
         return set_level(y, rng), r, info
 
+    def _pair(self, rng, chans):
+        """A real clip and its TTS twin (same sentence), through the SAME augmentation chain as the ATC TTS,
+        unlabelled for ASR: 'dom' 1 = human, 0 = TTS. Only the human-vs-TTS adversary sees them."""
+        for _ in range(5):
+            hum, tw = self.pairs[int(rng.integers(len(self.pairs)))]
+            try:
+                ys = [self._one_raw(rng, chans, [r], None)[0] for r in (hum, tw)]
+            except Exception:
+                continue
+            return [{'audio': y, 'text': '', 'lang': 'en-US', 'dom': d} for y, d in zip(ys, (1, 0))]
+        return []
+
     def __iter__(self):
         from tsa import radio4 as R4
         wi = torch.utils.data.get_worker_info()
@@ -158,6 +171,9 @@ class MixDataset(torch.utils.data.IterableDataset):
             if n_out % 3000 == 0:          # pick up utterances generated since the last read
                 self.sources = [read_manifest(sp) for _, _, sp in self.sources]
                 ws = wfn()
+            if self.pairs and rng.random() < self.p_human:
+                yield from self._pair(rng, chans)
+                continue
             source = int(rng.choice(len(self.sources), p=ws))
             y, r, engine = self._one(rng, chans, source, prev, prev_engine)
             texts, lang = [r['text']], r.get('target_lang', 'en-US')
@@ -556,6 +572,22 @@ def _sp_file(model_id):
     return _SP[model_id + '#path']
 
 
+def load_twin_pairs(human_spec, twins_spec):
+    """(human row, TTS twin row) joined on the twin's 'twin_of'; rows whose audio is missing are dropped."""
+    import glob as _glob
+
+    def rows(spec):
+        out = []
+        for pat in [x for x in spec.split(',') if x.strip()]:
+            for fn in sorted(_glob.glob(pat.strip())):
+                with open(fn, encoding='utf-8') as f:
+                    out += [json.loads(l) for l in f if l.strip()]
+        return out
+    human = {r['uid']: r for r in rows(human_spec) if os.path.exists(r.get('clean') or r['audio_filepath'])}
+    return [(human[t['twin_of']], t) for t in rows(twins_spec)
+            if t.get('twin_of') in human and os.path.exists(t.get('clean') or t['audio_filepath'])]
+
+
 def adv_lambda(step, steps, strength, warm):
     """DANN schedule. A zero warm fraction applies full reversal immediately."""
     if warm == 0:
@@ -622,59 +654,77 @@ def rnnt_step(model, processor, sp, batch, lookahead, device, rng, joint_chunk=2
             feats = voice_augment(feats, rng, att, p_vtlp=p_vtlp, p_eq=p_eq)
         feats = spec_augment(feats, rng, att, f_w=spec_fw)
     prompt_ids = inp['prompt_ids'].to(device)
-    labels = [sp.encode(b['text']) for b in batch]
-    U = max(len(l) for l in labels)
-    lab = torch.full((len(batch), U), blank, dtype=torch.long)
+    # Twin items (--adv-human) carry 'dom' and no transcript: encoder + adversary only, never the RNN-T loss.
+    asr = [i for i, b in enumerate(batch) if 'dom' not in b]
+    sub = [batch[i] for i in asr]
+    labels = [sp.encode(b['text']) for b in sub]
+    U = max((len(l) for l in labels), default=0)
+    lab = torch.full((len(sub), U), blank, dtype=torch.long)
     for i, l in enumerate(labels):
         lab[i, :len(l)] = torch.tensor(l)
     lab = lab.to(device)
-    lab_len = torch.tensor([len(l) for l in labels], device=device)
+    lab_len = torch.tensor([len(l) for l in labels], device=device, dtype=torch.long)
 
     with torch.autocast('cuda', dtype=torch.bfloat16):
         enc = model.get_audio_features(input_features=feats, attention_mask=att, num_lookahead_tokens=lookahead,
                                        prompt_ids=prompt_ids)
         h = enc.pooler_output                                   # (B, T, D)
         T_len = enc.attention_mask.sum(-1) if getattr(enc, 'attention_mask', None) is not None else None
-        dec_in = torch.cat([torch.full((len(batch), 1), blank, dtype=torch.long, device=device), lab], 1)
-        g = model.decoder(dec_in)                               # (B, U+1, D)
     if T_len is None:  # fall back to subsampling arithmetic
         T_len = torch.ceil(att.sum(-1).float() / (att.shape[1] / h.shape[1])).long().clamp(max=h.shape[1])
     h = h[:, :int(T_len.max())]
-    # time slice sized so one (B, t, U+1, V) slice stays ~1.2 GB in bf16+fp32
-    V = model.joint.head.out_features
-    t_chunk = max(1, min(joint_chunk, int(1.2e9 / (len(batch) * (U + 1) * V * 6))))
-    with torch.autocast('cuda', dtype=torch.bfloat16):
-        blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h, g, lab, blank, t_chunk=t_chunk)
-    if fastemit > 0:
-        # FastEmit (Yu et al. 2021): same loss value, label-emission gradients scaled by (1 + lambda). Trained on always-
-        # intelligible synthetic audio, the low-latency model learns to emit only when sure and deletes words on real
-        # radio (run14: empty outputs at 80 ms 27 -> 39 / 800 while synthetic WER kept improving).
-        emit_lp = emit_lp * (1 + fastemit) - emit_lp.detach() * fastemit
-    losses = rnnt_loss_from_log_probs(blank_lp, emit_lp, T_len, lab_len)
-    per_tok = losses.detach() / lab_len.float()
-    keep = per_tok < max_tok_loss                            # drop broken samples (e.g. PTT cut swallowed the words)
-    if bad_log is not None and (~keep).any():
-        for i in torch.nonzero(~keep).flatten().tolist():
-            bad_log.write(json.dumps({'per_tok': round(float(per_tok[i]), 2), 'dur': round(len(batch[i]['audio']) / SR, 2),
-                                      'T': int(T_len[i]), 'U': int(lab_len[i]), 'la': lookahead, 'text': batch[i]['text']}) + '\n')
-        bad_log.flush()
-    if not keep.any():
-        return float('nan'), 0
-    loss = losses[keep].sum() / lab_len[keep].sum().float()    # mean_volume (NeMo/Parakeet convention)
+    loss = None
+    keep = torch.zeros(len(batch), dtype=torch.bool, device=device)
+    if sub:
+        idx = torch.tensor(asr, device=device)
+        h_a, T_a = (h, T_len) if len(sub) == len(batch) else (h[idx], T_len[idx])
+        h_a = h_a[:, :int(T_a.max())]
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            dec_in = torch.cat([torch.full((len(sub), 1), blank, dtype=torch.long, device=device), lab], 1)
+            g = model.decoder(dec_in)                           # (B, U+1, D)
+        # time slice sized so one (B, t, U+1, V) slice stays ~1.2 GB in bf16+fp32
+        V = model.joint.head.out_features
+        t_chunk = max(1, min(joint_chunk, int(1.2e9 / (len(sub) * (U + 1) * V * 6))))
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            blank_lp, emit_lp = chunked_joint_log_probs(model.joint, h_a, g, lab, blank, t_chunk=t_chunk)
+        if fastemit > 0:
+            # FastEmit (Yu et al. 2021): same loss value, label-emission gradients scaled by (1 + lambda). Trained on always-
+            # intelligible synthetic audio, the low-latency model learns to emit only when sure and deletes words on real
+            # radio (run14: empty outputs at 80 ms 27 -> 39 / 800 while synthetic WER kept improving).
+            emit_lp = emit_lp * (1 + fastemit) - emit_lp.detach() * fastemit
+        losses = rnnt_loss_from_log_probs(blank_lp, emit_lp, T_a, lab_len)
+        per_tok = losses.detach() / lab_len.float()
+        keep_a = per_tok < max_tok_loss                         # drop broken samples (e.g. PTT cut swallowed the words)
+        keep[idx] = keep_a
+        if bad_log is not None and (~keep_a).any():
+            for i in torch.nonzero(~keep_a).flatten().tolist():
+                bad_log.write(json.dumps({'per_tok': round(float(per_tok[i]), 2), 'dur': round(len(sub[i]['audio']) / SR, 2),
+                                          'T': int(T_a[i]), 'U': int(lab_len[i]), 'la': lookahead, 'text': sub[i]['text']}) + '\n')
+            bad_log.flush()
+        if keep_a.any():
+            loss = losses[keep_a].sum() / lab_len[keep_a].sum().float()    # mean_volume (NeMo/Parakeet convention)
+    n_bad = len(sub) - int(keep.sum())
     if adv_head is not None:
         mask = getattr(enc, 'attention_mask', None)
         if mask is None:
             mask = torch.arange(h.shape[1], device=device)[None, :] < T_len[:, None]
-        engines = torch.tensor([b.get('engine', -1) if b['text'].strip() else -1 for b in batch], device=device)
-        engines.masked_fill_(~keep, -1)
-        with torch.autocast('cuda', dtype=torch.bfloat16):
-            logits = adv_head(h, mask[:, :h.shape[1]], adv_scale)
-        ce, stats = engine_loss(logits, engines)
-        if adv_stats is not None:
-            adv_stats.copy_(stats)
-        loss = loss + ce  # only the gradient into the encoder is scaled and reversed
+        tgt = torch.tensor([b['dom'] if 'dom' in b else (b.get('engine', -1) if b['text'].strip() else -1)
+                            for b in batch], device=device)
+        is_dom = torch.tensor(['dom' in b for b in batch], device=device)
+        tgt.masked_fill_(~(keep | is_dom), -1)
+        if (tgt != -1).any():
+            with torch.autocast('cuda', dtype=torch.bfloat16):
+                logits = adv_head(h, mask[:, :h.shape[1]], adv_scale)
+            ce, stats = engine_loss(logits, tgt)
+            if adv_stats is not None:
+                adv_stats.copy_(stats)
+            loss = ce if loss is None else loss + ce  # only the gradient into the encoder is scaled and reversed
+        elif adv_stats is not None:
+            adv_stats.zero_()
+    if loss is None:
+        return float('nan'), n_bad
     loss.backward()
-    return float(loss.detach()), int((~keep).sum())
+    return float(loss.detach()), n_bad
 
 
 # ---------------------------------------------------------------------------------------------- dev
@@ -807,6 +857,12 @@ def main(argv=None):
     ap.add_argument('--fastemit', type=float, default=0.0, help='FastEmit lambda (label-emission gradient boost)')
     ap.add_argument('--adv-engine', type=float, default=0.0, metavar='LAMBDA',
                     help='reverse the TTS spec classifier gradient into the encoder (0 = off)')
+    ap.add_argument('--adv-human', type=float, default=0.0, metavar='LAMBDA',
+                    help='reverse a human-vs-TTS classifier trained on --human/--twins pairs into the encoder (0 = off)')
+    ap.add_argument('--human', default='', help='comma list of manifest globs of real clips (asr/human_twins.py pool)')
+    ap.add_argument('--twins', default='', help='comma list of manifest globs of their TTS twins (human_twins.py twins)')
+    ap.add_argument('--p-human', type=float, default=0.1,
+                    help='with --adv-human, prob. that the next stream item is a human/twin pair instead of an ATC utterance')
     ap.add_argument('--adv-hidden', type=int, default=256, help='engine classifier hidden width')
     ap.add_argument('--adv-lr', type=float, default=1e-3, help='engine classifier AdamW base learning rate')
     ap.add_argument('--adv-warm', type=float, default=0.3, help='fraction of steps to ramp reversal (0 = immediate)')
@@ -835,7 +891,15 @@ def main(argv=None):
         ap.error('--llrd is implemented for --opt muon only')
     if not math.isfinite(a.adv_engine) or a.adv_engine < 0:
         ap.error('--adv-engine must be finite and nonnegative')
-    if a.adv_engine and not 0 <= a.adv_warm <= 1:
+    if not math.isfinite(a.adv_human) or a.adv_human < 0:
+        ap.error('--adv-human must be finite and nonnegative')
+    if a.adv_human and a.adv_engine:
+        ap.error('--adv-human and --adv-engine share the adversary head: use one')
+    if a.adv_human and not (a.human and a.twins):
+        ap.error('--adv-human needs --human and --twins manifests')
+    if a.adv_human and not 0 < a.p_human < 1:
+        ap.error('--p-human must be in (0, 1)')
+    if (a.adv_engine or a.adv_human) and not 0 <= a.adv_warm <= 1:
         ap.error('--adv-warm must be between 0 and 1')
 
     from transformers import AutoModelForRNNT, AutoProcessor
@@ -950,8 +1014,13 @@ def main(argv=None):
     specs = a.train.split(',')
     adv_head = adv_stats = None
     clip_params = params
-    if a.adv_engine:
-        adv_head = EngineHead(model.joint.head.in_features, a.adv_hidden, len(specs)).to(device)
+    pairs = load_twin_pairs(a.human, a.twins) if a.adv_human else []
+    if a.adv_human:
+        print(f'human/TTS twin pairs: {len(pairs)}, p_human {a.p_human}, lambda {a.adv_human}', flush=True)
+        if len(pairs) < 100:
+            raise SystemExit(f'only {len(pairs)} human/twin pairs: check --human/--twins')
+    if a.adv_engine or a.adv_human:
+        adv_head = EngineHead(model.joint.head.in_features, a.adv_hidden, 2 if a.adv_human else len(specs)).to(device)
         head_params = list(adv_head.parameters())
         opts[-1].add_param_group(dict(params=head_params, lr=a.adv_lr, weight_decay=a.wd))
         clip_params = params + head_params
@@ -963,9 +1032,9 @@ def main(argv=None):
     for (rows, w, _), s in zip(sources, specs):
         print(f'source {s}: {len(rows)} rows, {sum(r["duration"] for r in rows) / 3600:.1f} h, weight {w}', flush=True)
     ds = MixDataset(sources, p_fly=a.p_fly, p_concat=a.p_concat, p_clip=a.p_clip, max_dur=a.max_dur, seed=a.seed,
-                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=adv_head is not None,
+                    p_speed=a.p_speed, speed=(a.speed_min, a.speed_max), label_engines=bool(a.adv_engine),
                     p_voice=a.p_voice, voice_corr=a.voice_corr, p_vq=a.p_vq, p_art=a.p_art,
-                    style_w=tuple(float(x) for x in a.style_w.split(',')))
+                    style_w=tuple(float(x) for x in a.style_w.split(',')), pairs=pairs, p_human=a.p_human)
     def make_loader():
         # timeout: a worker stuck in C code (as Praat once was) would otherwise stall the run silently at 0 % GPU
         if a.workers == 0:
@@ -1039,7 +1108,7 @@ def main(argv=None):
                 dl = make_loader()
                 it = batches(iter(dl), a.batch_sec)
         la = int(rng.choice(LOOKAHEADS, p=LA_WEIGHTS))
-        scale = adv_lambda(step, a.steps, a.adv_engine, a.adv_warm) if adv_head is not None else 0.0
+        scale = adv_lambda(step, a.steps, a.adv_engine or a.adv_human, a.adv_warm) if adv_head is not None else 0.0
         try:
             loss, n_bad = rnnt_step(
                 model, processor, sp, batch, la, device, rng, a.joint_chunk, bad_log=bad_log,
