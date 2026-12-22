@@ -61,8 +61,8 @@ def looped(text, n=3, reps=3):
 
 
 # FAA tapes: spoken certificates of the re-recordings, and talk about the accidents rather than traffic
-EXCLUDE = r'\\b(certify|certified|re ?recording|recorded transmissions|support specialist|september|coordinated universal|automated terminal|' \
-          r'hijack\\w*|trade center|unconscious|scramble\\w*|four seven bravo alpha)\\b'
+EXCLUDE = r'\b(certify|certified|re ?recording|recorded transmissions|support specialist|september|coordinated universal|automated terminal|' \
+          r'hijack\w*|trade center|unconscious|scramble\w*|four seven bravo alpha)\b'
 
 
 def usable(r, max_b, max_c, exclude=EXCLUDE):
