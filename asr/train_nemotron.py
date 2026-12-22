@@ -758,15 +758,57 @@ def load_dev_pooled(n, seeds='11'):
     return items
 
 
+def load_dev_atcosim(n, seed=21):
+    """n ATCOSIM TRAIN clips (real non-native controllers, headset) through a fixed random radio channel. Used only to
+    select checkpoints and decoding settings, never in --train: with UWB alone the selection favours one radio."""
+    import pandas as pd
+    import soxr
+    from huggingface_hub import HfApi, hf_hub_download
+    from tsa import radio4 as R4
+    repo = 'Jzuluaga/atcosim_corpus'
+    shards = sorted(x for x in HfApi().list_repo_files(repo, repo_type='dataset') if x.startswith('data/train-'))
+    df = pd.read_parquet(hf_hub_download(repo, shards[0], repo_type='dataset'))
+    df = df.sample(min(n, len(df)), random_state=seed)
+    rng = np.random.default_rng(seed)
+    chans = [R4.Channel(style=s) for s in ('atco2', 'uwb', 'wild')]
+    items = []
+    for _, row in df.iterrows():
+        y, sr = sf.read(io.BytesIO(row['audio']['bytes']), dtype='float32')
+        if sr != SR:
+            y = soxr.resample(y, sr, SR).astype(np.float32)
+        ref = norm(row['text'])
+        if ref and len(y) > 0.4 * SR:
+            y, _ = chans[int(rng.integers(3))](y, rng, role='atco')
+            items.append({'id': f"atcosim_{row['id']}", 'audio': set_level(np.asarray(y, np.float32), rng), 'ref': ref, 'src': 'atcosim'})
+    return items
+
+
+def load_dev_multi(n_uwb, seeds='11', n_atcosim=0):
+    """Dev clips of several radios; every item carries its source ('src') for macro_wer."""
+    items = [dict(it, src='uwb') for it in load_dev_pooled(n_uwb, seeds)] if n_uwb else []
+    return items + (load_dev_atcosim(n_atcosim) if n_atcosim else [])
+
+
+def macro_wer(items, hyps):
+    """(mean of the WER of each source, {source: WER}): every radio weighs the same whatever its number of clips."""
+    import eval_asr as E
+    by = {}
+    for it, h in zip(items, hyps, strict=True):
+        by.setdefault(it.get('src', 'uwb'), []).append((it, h))
+    d = {s: E.score([it for it, _ in v], [h for _, h in v])[0]['wer_pct'] for s, v in by.items()}
+    return round(sum(d.values()) / len(d), 3), d
+
+
 def dev_eval(model, processor, items, lookaheads=(0, 6), dump=None):
-    """WER per lookahead; with dump=path also writes every hypothesis (per-utterance regression analysis)."""
+    """WER per lookahead, averaged over the sources; dump=path also writes every hypothesis (regression analysis)."""
     import eval_asr as E
     model.eval()
     out, rows = {}, {it['id']: {'id': it['id'], 'ref': it['ref'], 'dur': round(len(it['audio']) / SR, 2)} for it in items}
     for la in lookaheads:
         hyps = E.transcribe(model, processor, [it['audio'] for it in items], la, 'en-US', 32)
-        summ, _ = E.score(items, hyps)
-        out[la] = summ['wer_pct']
+        out[la], per = macro_wer(items, hyps)
+        if len(per) > 1:
+            print(f'  dev lookahead {la}: {per}', flush=True)
         for it, h in zip(items, hyps):
             rows[it['id']][f'hyp{la}'] = norm(h)
     model.train()
@@ -834,6 +876,7 @@ def main(argv=None):
     ap.add_argument('--freeze-pre', action='store_true', help='freeze the conv subsampling front-end')
     ap.add_argument('--freeze-layers', type=int, default=0, help='freeze encoder layers 0..N-1')
     ap.add_argument('--dev-uwb-train', type=int, default=400)
+    ap.add_argument('--dev-atcosim', type=int, default=0, help='ATCOSIM-train clips added to the dev set (macro-average over radios)')
     ap.add_argument('--eval-every', type=int, default=1000)
     ap.add_argument('--log-every', type=int, default=50)
     ap.add_argument('--opt', choices=['adamw', 'muon'], default='muon')
@@ -1043,7 +1086,7 @@ def main(argv=None):
                                            persistent_workers=True, timeout=a.loader_timeout)
     dl = make_loader()
     restarts = 0
-    dev = load_dev_pooled(a.dev_uwb_train, a.dev_seeds) if a.dev_uwb_train else None
+    dev = load_dev_multi(a.dev_uwb_train, a.dev_seeds, a.dev_atcosim) or None
     dev_syn = load_dev_synth(a.dev_synth, a.dev_synth_n) if a.dev_synth else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
     bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')

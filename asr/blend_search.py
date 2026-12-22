@@ -114,6 +114,7 @@ def main(argv=None):
     ap.add_argument('--lookahead', default='6')
     ap.add_argument('--dev-seeds', default='11,12')
     ap.add_argument('--n', type=int, default=800)
+    ap.add_argument('--dev-atcosim', type=int, default=0, help='ATCOSIM-train clips added to the dev set (macro-average over radios)')
     ap.add_argument('--pad-start', type=float, default=0.5)
     ap.add_argument('--pad-end', type=float, default=0.3)
     ap.add_argument('--pad-db', type=float, default=-60.0)
@@ -137,12 +138,7 @@ def main(argv=None):
     ref = {k: v.to(dev) for k, v in load_safetensors_dir(a.ref).items()}
     n_layers = len(model.encoder.layers)
     print('blendable tensors per zone:', check_keys(ft, ref, set(model.state_dict()), n_layers), flush=True)
-    items, seen = [], set()
-    for s in (int(x) for x in a.dev_seeds.split(',')):
-        for it in TR.load_dev_uwb_train(a.n, seed=s):
-            if it['id'] not in seen:
-                seen.add(it['id'])
-                items.append(it)
+    items = TR.load_dev_multi(a.n, a.dev_seeds, a.dev_atcosim)
     wavs = L.pad_wavs([it['audio'] for it in items], a.pad_start, a.pad_end, a.pad_db)
     las = [int(x) for x in a.lookahead.split(',')]
     out = a.out or os.path.join(os.path.dirname(os.path.abspath(a.model)), 'blend_search.jsonl')
@@ -155,14 +151,14 @@ def main(argv=None):
             if res.unexpected_keys:
                 raise RuntimeError(f'unexpected keys on load: {res.unexpected_keys[:3]}')
             model.eval()
-            wer = {}
+            wer, per = {}, {}
             for la in las:
                 encs = L.encode(model, processor, wavs, la, a.batch)
                 hyps = L.run_decode(model, sp, encs, batch=a.batch, lm=lm, lm_weight=a.lm_weight if lm else 0.0,
                                     len_bonus=a.len_bonus, beam=a.beam)
-                wer[la] = E.score(items, hyps)[0]['wer_pct']
+                wer[la], per[la] = TR.macro_wer(items, hyps)
                 del encs
-            rec = dict(shares=c, wer=wer, mean=round(sum(wer.values()) / len(wer), 3), sec=round(time.time() - t))
+            rec = dict(shares=c, wer=wer, per_source=per, mean=round(sum(wer.values()) / len(wer), 3), sec=round(time.time() - t))
             print(json.dumps(rec), flush=True)
             log.write(json.dumps(dict(rec, model=a.model, ref=a.ref, beam=a.beam, lm=a.lm)) + '\n')
             log.flush()
