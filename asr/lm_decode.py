@@ -228,10 +228,10 @@ class Decoder:
 
     def _initial(self):
         # tokens tuple -> ASR and LM scores, predictor output and recurrent state
-        return {(): dict(asr=0.0, lm=0.0, ilm=0.0, g=self.g0, st=self.st0)}
+        return {(): dict(asr=0.0, lm=0.0, ilm=0.0, bias=0.0, g=self.g0, st=self.st0)}
 
     def _score(self, k, x):
-        return x['asr'] + self.lw * x['lm'] - self.ilw * x['ilm'] + self.lb * len(k)
+        return x['asr'] + self.lw * x['lm'] - self.ilw * x['ilm'] + x['bias'] + self.lb * len(k)
 
     def _joint_scores(self, predictors, frames, blank_only):
         torch = self.torch
@@ -250,8 +250,9 @@ class Decoder:
             ilm = torch.log_softmax(l0, -1).gather(1, tokens).tolist()
         return blanks, values.tolist(), tokens.tolist(), ilm
 
-    def _advance(self, active, nxt, scores, offset=0):
-        """Accumulate blank alignments and prune emissions within one utterance."""
+    def _advance(self, active, nxt, scores, offset=0, ctx=None):
+        """Accumulate blank alignments and prune emissions within one utterance.
+        ctx: optional per-utterance bias with score(prefix, token) -> log-domain bonus (asr/context_decode.py)."""
         blanks, values, tokens, ilm = scores
         cands = []
         n_lm = self.lm.n - 1 if self.lm is not None else 0
@@ -265,12 +266,13 @@ class Decoder:
                 hist = ((BOS,) * n_lm + k)[-n_lm:] if n_lm else ()
                 for j, (v, w) in enumerate(zip(values[i], tokens[i])):
                     cands.append((x['asr'] + v, x['lm'] + self._lm(hist, w), k, w, x['st'],
-                                  x['ilm'] + (ilm[i][j] if ilm is not None else 0.0)))
+                                  x['ilm'] + (ilm[i][j] if ilm is not None else 0.0),
+                                  x['bias'] + (ctx.score(k, w) if ctx is not None else 0.0)))
         if not cands:
             return []
 
         def rank(c):
-            return c[0] + self.lw * c[1] - self.ilw * c[5] + self.lb * (len(c[2]) + 1)
+            return c[0] + self.lw * c[1] - self.ilw * c[5] + c[6] + self.lb * (len(c[2]) + 1)
 
         cands.sort(key=rank, reverse=True)
         floor = sorted((self._score(k, v) for k, v in nxt.items()), reverse=True)
@@ -288,8 +290,8 @@ class Decoder:
         g, (hh, cc) = self._step(toks, st)
         # Within a sub-step every child has a unique parent prefix and top-k token.
         # Alignments that emitted different numbers of tokens meet at the blank in _advance.
-        return [(k + (w,), dict(asr=asr, lm=lm, ilm=il, g=g[j], st=(hh[:, j], cc[:, j])))
-                for j, (asr, lm, k, w, _, il) in enumerate(cands)]
+        return [(k + (w,), dict(asr=asr, lm=lm, ilm=il, bias=b, g=g[j], st=(hh[:, j], cc[:, j])))
+                for j, (asr, lm, k, w, _, il, b) in enumerate(cands)]
 
     def _prune(self, nxt):
         return dict(sorted(nxt.items(), key=lambda kv: -self._score(*kv))[:self.beam])
@@ -304,7 +306,7 @@ class Decoder:
 
         return list(max(hyps.items(), key=final)[0])
 
-    def decode(self, h):
+    def decode(self, h, ctx=None):
         hyps = self._initial()
         with self.torch.inference_mode():
             for t in range(h.shape[0]):
@@ -312,7 +314,7 @@ class Decoder:
                 active = hyps
                 for s in range(self.max_sym + 1):
                     scores = self._joint_scores([x['g'] for x in active.values()], h[t][None], s == self.max_sym)
-                    cands = self._advance(active, nxt, scores)
+                    cands = self._advance(active, nxt, scores, ctx=ctx)
                     if not cands:
                         break
                     active = dict(self._predict(cands))
@@ -327,8 +329,9 @@ class BatchDecoder(Decoder):
     for tied logits can still change a decision compared with single-utterance decoding.
     """
 
-    def decode_batch(self, hs: list['Tensor']) -> list[list[int]]:
-        """Decode a list of (T_i, D) encoder tensors, returning token lists in input order."""
+    def decode_batch(self, hs: list['Tensor'], ctxs=None) -> list[list[int]]:
+        """Decode a list of (T_i, D) encoder tensors, returning token lists in input order.
+        ctxs: optional list (one entry or None per utterance) of context biases, see _advance."""
         hyps = [self._initial() for _ in hs]
         with self.torch.inference_mode():
             for t in range(max((len(h) for h in hs), default=0)):
@@ -345,7 +348,7 @@ class BatchDecoder(Decoder):
                     cands, spans = [], {}
                     offset = 0
                     for i, beam in active.items():
-                        keep = self._advance(beam, nxt[i], scores, offset)
+                        keep = self._advance(beam, nxt[i], scores, offset, ctxs[i] if ctxs else None)
                         offset += len(beam)
                         if keep:
                             start = len(cands)
