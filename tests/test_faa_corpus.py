@@ -46,3 +46,20 @@ def test_cluster_separates_two_voices():
     E = np.stack([v + 0.05 * r.normal(size=8) for v in [a] * 5 + [b] * 5])
     lab = F.cluster(E / np.linalg.norm(E, axis=1, keepdims=True), 0.6)
     assert len(set(lab)) == 2 and len(set(lab[:5])) == 1 and len(set(lab[5:])) == 1
+
+
+def test_condition_removes_hum_and_keeps_speech_band():
+    pytest.importorskip('scipy')
+    t = np.arange(4 * F.SR) / F.SR
+    hum, tone = np.sin(2 * np.pi * 60 * t), 0.02 * np.sin(2 * np.pi * 1000 * t)
+    rms = lambda x: float(np.sqrt(np.mean(x[F.SR:-F.SR] ** 2)))
+    assert rms(F.condition(hum)) < 0.001 * rms(hum)
+    assert rms(F.condition(hum + tone)) == pytest.approx(rms(tone), rel=0.05)
+
+
+def test_level_lifts_quiet_speech_but_not_silence():
+    r = np.random.default_rng(0)
+    y = np.concatenate([0.3 * r.normal(size=8 * F.SR), 0.03 * r.normal(size=8 * F.SR), 1e-5 * r.normal(size=8 * F.SR)]).astype(np.float32)
+    z = F.level(y)
+    rms = lambda k: float(np.sqrt(np.mean(z[(8 * k + 2) * F.SR:(8 * k + 6) * F.SR] ** 2)))
+    assert len(z) == len(y) and rms(0) == pytest.approx(0.1, rel=0.2) and rms(1) == pytest.approx(0.1, rel=0.2) and rms(2) < 0.001

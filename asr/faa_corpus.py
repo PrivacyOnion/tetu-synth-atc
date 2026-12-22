@@ -174,6 +174,27 @@ def fetch(folder, title, tries=3):
     return None
 
 
+def condition(y):
+    """Keep the radio passband. Many re-recordings carry a mains hum that holds 99 % of the energy below 200 Hz and hides
+    the speech from the voice activity detector."""
+    from scipy.signal import butter, sosfiltfilt
+    return sosfiltfilt(butter(4, (200, 3800), 'bandpass', fs=SR, output='sos'), y).astype(np.float32)
+
+
+def level(y, win=0.5, target=0.1, floor=0.03, max_gain=10.0):
+    """Slow gain for the detector only: quiet transmissions next to a loud spoken certificate are brought up; the gain is
+    bounded relative to the loud parts, so silence is not blown up to speech level."""
+    n = int(win * SR)
+    k = len(y) // n
+    if k < 2:
+        return y
+    e = np.sqrt((y[:k * n].reshape(k, n) ** 2).mean(1) + 1e-12)
+    ref = max(float(np.percentile(e, 99)), 1e-6)
+    g = np.minimum(target / np.maximum(e, ref * floor), target / ref * max_gain)
+    g = np.interp(np.arange(len(y)), (np.arange(k) + 0.5) * n, g)
+    return np.clip(y * g, -1, 1).astype(np.float32)
+
+
 def merge(spans, gap=0.35, max_len=15.0, sr=SR):
     """Join VAD spans separated by less than `gap` seconds (one transmission), never beyond max_len."""
     out = []
@@ -196,6 +217,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
     ap.add_argument('--max-files', type=int, default=0)
+    ap.add_argument('--only', default='', help='regular expression on the recording titles')
     ap.add_argument('--spk-thr', type=float, default=0.6, help='cosine distance to join two transmissions into one speaker')
     ap.add_argument('--min-spk-sec', type=float, default=30.0, help='speech needed for a speaker to be a kNN-VC target')
     ap.add_argument('--max-hours', type=float, default=11.0, help='stop cleanly before the session limit')
@@ -208,7 +230,8 @@ def main():
     torch.set_num_threads(os.cpu_count())
     vad, enc = load_silero_vad(), EncoderClassifier.from_hparams('speechbrain/spkrec-ecapa-voxceleb', savedir='/tmp/ecapa')
     os.makedirs(os.path.join(a.out, 'audio'), exist_ok=True)
-    files = FILES[:a.max_files] if a.max_files else FILES
+    files = [f for f in FILES if re.search(a.only, f[1])]
+    files = files[:a.max_files] if a.max_files else files
     n, sec, tape, voices = 0, 0.0, 0.0, 0
     with open(os.path.join(a.out, 'manifest.jsonl'), 'w') as man, open(os.path.join(a.out, 'prompts.jsonl'), 'w') as pro, ThreadPoolExecutor(3) as pool:
         for k0 in range(0, len(files), 6):                    # small groups: bounded memory, polite to the archive
@@ -216,8 +239,12 @@ def main():
             for (folder, title), y in zip(group, pool.map(lambda f: fetch(*f), group)):
                 if y is None:
                     continue
-                spans = merge([(s['start'], s['end']) for s in get_speech_timestamps(torch.from_numpy(y.copy()), vad, sampling_rate=SR, min_silence_duration_ms=250, speech_pad_ms=120)])
-                spans = [(s, e) for s, e in spans if 0.6 * SR <= e - s <= 20 * SR and np.abs(y[s:e]).max() > 0.01]
+                y = condition(y)
+                # max_speech_duration_s splits long runs at their best pause: nothing is dropped for being long
+                spans = merge([(s['start'], s['end']) for s in get_speech_timestamps(torch.from_numpy(level(y)), vad, sampling_rate=SR,
+                                                                                     min_silence_duration_ms=250, speech_pad_ms=120, max_speech_duration_s=15)])
+                peak = max(float(np.abs(y).max()), 1e-6)
+                spans = [(s, e) for s, e in spans if e - s >= 0.6 * SR and np.abs(y[s:e]).max() > 0.003 * peak]
                 if not spans:
                     continue
                 with torch.inference_mode():
