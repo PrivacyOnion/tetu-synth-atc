@@ -32,3 +32,11 @@ def test_load_dev_multi_tags_sources(monkeypatch):
     assert [(i['id'], i['src']) for i in T.load_dev_multi(5, '11', 5)] == [('u', 'uwb'), ('s', 'atcosim')]
     assert [i['id'] for i in T.load_dev_multi(0, '11', 5)] == ['s']
     assert T.load_dev_multi(0, '11', 0) == []
+
+
+def test_load_dev_tartan(monkeypatch):
+    import tartan_corpus
+    rows = [dict(id=f't{i}', audio=np.zeros(n), text=t) for i, (n, t) in enumerate([(16000, 'cleared to land'), (16000, ''), (800, 'roger'), (16000, 'roger')])]
+    monkeypatch.setattr(tartan_corpus, 'load_reviewed', lambda: rows)
+    assert [(i['id'], i['src']) for i in T.load_dev_multi(0, '11', 0, 10)] == [('t0', 'tartan'), ('t3', 'tartan')]
+    assert len(T.load_dev_tartan(1)) == 1

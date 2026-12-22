@@ -49,7 +49,7 @@ def select_shards(meta, hours, seed=0, min_sec=1.0, max_sec=20.0, balance=0.5):
     return pd.concat(out, ignore_index=True)
 
 
-def load_meta(workers=8):
+def load_meta(workers=8, transcripts=False):
     """Everything but the audio (a few MB per shard), with the place of each row in the parquet files."""
     import numpy as np
     import pandas as pd
@@ -59,7 +59,7 @@ def load_meta(workers=8):
 
     def labels(p):
         with fs.open(p) as f:
-            return pq.read_table(f, columns=['utterance_id', 'review_status']).to_pandas()
+            return pq.read_table(f, columns=['utterance_id', 'review_status'] + ['transcript'] * transcripts).to_pandas()
 
     def rows(p):
         with fs.open(p) as f:
@@ -75,6 +75,43 @@ def load_meta(workers=8):
     return met.merge(lab, on='utterance_id', how='left')
 
 
+def read_audio(g, tries=5):
+    """((shard, row group), rows) -> [(row, 16 kHz mono float32)]; a block that cannot be read is dropped with a message."""
+    import pyarrow.parquet as pq
+    import soundfile as sf
+    from huggingface_hub import HfFileSystem
+    (shard, rg), x = g
+    for k in range(tries):
+        try:
+            with HfFileSystem().open(shard) as f:
+                col = pq.ParquetFile(f).read_row_group(int(rg), columns=['audio']).column('audio')
+            break
+        except Exception as e:  # noqa: BLE001 - network
+            print(f'retry {shard} {rg}: {e!r}'[:160], flush=True)
+            time.sleep(10 * (k + 1))
+    else:
+        print(f'LOST {shard} {rg}', flush=True)
+        return []
+    out = []
+    for r in x.itertuples(index=False):
+        y, sr = sf.read(io.BytesIO(col[int(r.pos)].as_py()['bytes']), dtype='float32')
+        if sr == SR:
+            out.append((r, y if y.ndim == 1 else y.mean(1)))
+    return out
+
+
+def load_reviewed(workers=6):
+    """The utterances whose transcript a human accepted or corrected: [{id, audio, text, airport, date, status}]."""
+    m = load_meta(transcripts=True)
+    m = m[m['review_status'].isin(['verified', 'edited'])]
+    with ThreadPoolExecutor(workers) as ex:
+        got = [x for rows in ex.map(read_audio, list(m.groupby(['shard', 'rg']))) for x in rows]
+    if len(got) != len(m):
+        raise RuntimeError(f'only {len(got)} of {len(m)} reviewed utterances could be read: the dev set must not change between runs')
+    return [{'id': 'tartan_' + r.utterance_id.replace('/', '_'), 'audio': y, 'text': r.transcript, 'airport': r.airport,
+             'date': r.date, 'status': r.review_status} for r, y in sorted(got, key=lambda t: t[0].utterance_id)]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -85,10 +122,7 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=6)
     a = ap.parse_args(argv)
     import numpy as np
-    import pyarrow.parquet as pq
     import soundfile as sf
-    from huggingface_hub import HfFileSystem
-    fs = HfFileSystem()
     t0 = time.time()
     os.makedirs(os.path.join(a.out, 'audio'), exist_ok=True)
     meta = load_meta()
@@ -97,22 +131,9 @@ def main(argv=None):
           f'({sel["duration_s"].sum() / 3600:.1f} h, {sel["date"].nunique()} days)', flush=True)
 
     def pull(g):
-        (shard, rg), x = g
-        for k in range(5):
-            try:
-                with fs.open(shard) as f:
-                    col = pq.ParquetFile(f).read_row_group(int(rg), columns=['audio']).column('audio')
-                break
-            except Exception as e:  # noqa: BLE001 - network: retry, then drop this block
-                print(f'retry {shard} {rg}: {e!r}'[:160], flush=True)
-                time.sleep(10 * (k + 1))
-        else:
-            return []
         out = []
-        for r in x.itertuples(index=False):
-            y, sr = sf.read(io.BytesIO(col[int(r.pos)].as_py()['bytes']), dtype='float32')
-            y = y if y.ndim == 1 else y.mean(1)
-            if sr != SR or float(np.abs(y).max(initial=0)) < 1e-3:
+        for r, y in read_audio(g):
+            if float(np.abs(y).max(initial=0)) < 1e-3:
                 continue
             uid = 'tartan_' + r.utterance_id.replace('/', '_')
             sf.write(os.path.join(a.out, 'audio', uid + '.flac'), y, SR, subtype='PCM_16')

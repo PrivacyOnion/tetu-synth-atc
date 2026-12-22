@@ -783,10 +783,18 @@ def load_dev_atcosim(n, seed=21):
     return items
 
 
-def load_dev_multi(n_uwb, seeds='11', n_atcosim=0):
+def load_dev_tartan(n):
+    """Human-reviewed TartanAviation utterances (real US tower and pilots). Their days are never in the training pool."""
+    import tartan_corpus
+    items = [{'id': r['id'], 'audio': r['audio'], 'ref': norm(r['text']), 'src': 'tartan'} for r in tartan_corpus.load_reviewed()]
+    return [i for i in items if i['ref'] and len(i['audio']) > 0.4 * SR][:n]
+
+
+def load_dev_multi(n_uwb, seeds='11', n_atcosim=0, n_tartan=0):
     """Dev clips of several radios; every item carries its source ('src') for macro_wer."""
     items = [dict(it, src='uwb') for it in load_dev_pooled(n_uwb, seeds)] if n_uwb else []
-    return items + (load_dev_atcosim(n_atcosim) if n_atcosim else [])
+    items += load_dev_atcosim(n_atcosim) if n_atcosim else []
+    return items + (load_dev_tartan(n_tartan) if n_tartan else [])
 
 
 def macro_wer(items, hyps):
@@ -877,6 +885,7 @@ def main(argv=None):
     ap.add_argument('--freeze-layers', type=int, default=0, help='freeze encoder layers 0..N-1')
     ap.add_argument('--dev-uwb-train', type=int, default=400)
     ap.add_argument('--dev-atcosim', type=int, default=0, help='ATCOSIM-train clips added to the dev set (macro-average over radios)')
+    ap.add_argument('--dev-tartan', type=int, default=0, help='human-reviewed TartanAviation clips added to the dev set (max)')
     ap.add_argument('--eval-every', type=int, default=1000)
     ap.add_argument('--log-every', type=int, default=50)
     ap.add_argument('--opt', choices=['adamw', 'muon'], default='muon')
@@ -1086,7 +1095,7 @@ def main(argv=None):
                                            persistent_workers=True, timeout=a.loader_timeout)
     dl = make_loader()
     restarts = 0
-    dev = load_dev_multi(a.dev_uwb_train, a.dev_seeds, a.dev_atcosim) or None
+    dev = load_dev_multi(a.dev_uwb_train, a.dev_seeds, a.dev_atcosim, a.dev_tartan) or None
     dev_syn = load_dev_synth(a.dev_synth, a.dev_synth_n) if a.dev_synth else None
     log = open(os.path.join(a.out, 'train_log.jsonl'), 'a', encoding='utf-8')
     bad_log = open(os.path.join(a.out, 'dropped_samples.jsonl'), 'a', encoding='utf-8')

@@ -115,6 +115,7 @@ def main(argv=None):
     ap.add_argument('--dev-seeds', default='11,12')
     ap.add_argument('--n', type=int, default=800)
     ap.add_argument('--dev-atcosim', type=int, default=0, help='ATCOSIM-train clips added to the dev set (macro-average over radios)')
+    ap.add_argument('--dev-tartan', type=int, default=0, help='human-reviewed TartanAviation clips added to the dev set (max)')
     ap.add_argument('--pad-start', type=float, default=0.5)
     ap.add_argument('--pad-end', type=float, default=0.3)
     ap.add_argument('--pad-db', type=float, default=-60.0)
@@ -138,7 +139,7 @@ def main(argv=None):
     ref = {k: v.to(dev) for k, v in load_safetensors_dir(a.ref).items()}
     n_layers = len(model.encoder.layers)
     print('blendable tensors per zone:', check_keys(ft, ref, set(model.state_dict()), n_layers), flush=True)
-    items = TR.load_dev_multi(a.n, a.dev_seeds, a.dev_atcosim)
+    items = TR.load_dev_multi(a.n, a.dev_seeds, a.dev_atcosim, a.dev_tartan)
     wavs = L.pad_wavs([it['audio'] for it in items], a.pad_start, a.pad_end, a.pad_db)
     las = [int(x) for x in a.lookahead.split(',')]
     out = a.out or os.path.join(os.path.dirname(os.path.abspath(a.model)), 'blend_search.jsonl')
